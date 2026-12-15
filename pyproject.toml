@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bvubphache-automation"
+dynamic = ["version"]
+description = "Ứng dụng tự động hóa phòng pha chế (BV Ung Bướu) chạy trên máy Windows treo 24/7"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Đào Quốc Huy" }]
+dependencies = [
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6.6; sys_platform == 'win32'"]
+
+[project.scripts]
+bvubphache-automation = "bvubphache_automation.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "bvubphache_automation.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+bvubphache_automation = ["resources/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

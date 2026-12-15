@@ -1,0 +1,139 @@
+# BVUBphache-automation
+
+Ứng dụng tự động hóa phòng pha chế, Khoa Dược, Bệnh viện Ung Bướu.
+Chạy trên **một máy Windows treo 24/7** trong phòng pha chế, đi kèm app web BVUBphache.
+
+Phiên bản hiện tại: **0.1.0** (xem [CHANGELOG.md](CHANGELOG.md)).
+
+## Có gì trong 0.1.0
+
+- **Màn hình điều khiển chính**: bảng chức năng (bật/tắt, trạng thái, lần chạy gần nhất, lần chạy tới, kết quả),
+  nút *Chạy theo lịch*, *Tạm dừng*, *Chạy ngay*, nhật ký có lọc lỗi, mở nhanh thư mục log / file xuất / file cấu hình.
+- **Bộ chạy một hàng việc**: các chức năng chạy lần lượt, không bao giờ chạy song song, vì cùng dùng một cửa sổ eHospital.
+- **Log mỗi ngày một file** trong `logs/`, tự xóa log cũ. Trạng thái lưu trong `data/state.json`, mở lại app vẫn thấy.
+- **Chỉ cho chạy một app cùng lúc** (hai app cùng bấm eHospital sẽ loạn).
+- **Chức năng 1: Auto Export Excel Ehos**: theo lịch (mặc định 5 phút/lần, T2 đến T7, 7:00 đến 17:00) tự bấm nút xuất Excel
+  trên màn hình *Yêu cầu* và *Đã pha* của FPT.eHospital, lưu vào `exports/` với tên theo giờ
+  (`YeuCau_20261215_081500.xlsx`), kiểm tra file là Excel thật, bỏ file trùng nội dung với lần trước, thử lại và
+  tự đóng hộp thoại kẹt khi lỗi, báo *Lỗi liên tiếp* khi hỏng nhiều lần, tự xóa file cũ sau 7 ngày.
+- **Công cụ dò control `ehos-inspector.exe`**: ghi lại tên nút, tab của eHospital để điền vào cấu hình.
+
+> Phần bấm eHospital **chưa chạy được ngay**: cần tên các nút trên màn hình xuất Excel, lấy bằng công cụ dò (mục bên dưới).
+> Trước khi có, app báo trạng thái *Chưa cấu hình*.
+
+## Cài trên máy BV
+
+1. Tải bản đóng gói: trên GitHub mở tab **Actions** → lần chạy mới nhất của *Kiểm tra và đóng gói* → mục **Artifacts**
+   → `BVUBphache-automation-windows`. (Bản đã gắn version thì ở tab **Releases**.)
+2. Giải nén vào một thư mục cố định, ví dụ `C:\BVUBphache-automation\`. Trong đó có:
+   - `BVUBphache-automation.exe`: app chính
+   - `ehos-inspector.exe`: công cụ dò control
+   - `config.toml`: file cấu hình (mở bằng Notepad)
+3. Chạy `BVUBphache-automation.exe`. Windows có thể hiện *Windows protected your PC* vì file chưa ký số:
+   bấm **More info** → **Run anyway**.
+4. Cho app tự mở khi bật máy: bấm `Win + R`, gõ `shell:startup`, Enter, rồi kéo *shortcut* của
+   `BVUBphache-automation.exe` vào thư mục vừa mở.
+
+### Máy treo cần
+
+- Không ngủ, không tắt màn hình, **không khóa màn hình** (bấm nút cần màn hình đang mở):
+  *Settings → System → Power & sleep* đặt *Never*; tắt màn hình chờ khóa.
+- Tự đăng nhập Windows khi khởi động lại, eHospital mở sẵn và đã đăng nhập.
+- Không ai dùng chuột trên máy này lúc app đang bấm.
+
+## Công cụ dò control (việc cần làm trước)
+
+1. Trên máy BV, mở eHospital tới **màn hình có nút xuất Excel** (màn hình *Yêu cầu*). Nên để màn hình chưa mở hồ sơ
+   bệnh nhân nào.
+2. Chạy `ehos-inspector.exe`, chọn:
+   - **1** để liệt kê cửa sổ: tìm dòng của eHospital, nhớ số thứ tự.
+   - **2** rồi gõ số đó: ghi toàn bộ nút của cửa sổ eHospital.
+   - **3** để bắt nút dưới chuột: đưa chuột lên nút cần bấm (tab *Yêu cầu*, nút *Xuất Excel*...), **không bấm**,
+     gõ tên đặt cho nút ở cửa sổ công cụ rồi Enter. Làm lần lượt từng nút, cả hộp thoại hiện ra sau khi bấm xuất Excel.
+     Lặp lại cho màn hình *Đã pha*.
+   - **4** để nén kết quả thành file `ket-qua-do_....zip`.
+3. Gửi file `.zip` đó. Công cụ không đọc nội dung bảng dữ liệu (danh sách bệnh nhân, đơn), chỉ ghi tên nút; anh vẫn nên
+   mở file `.txt` bên trong xem qua trước khi gửi.
+
+Từ kết quả dò sẽ điền vào `config.toml`: `ehospital.main_window_title_re` và `steps` của từng màn hình.
+
+## Cấu hình các bước bấm
+
+Mỗi màn hình cần xuất là một mục `[[ehos_export.targets]]` trong `config.toml`. Ví dụ:
+
+```toml
+[[ehos_export.targets]]
+key = "yeu_cau"
+name = "Yêu cầu"
+file_prefix = "YeuCau"
+file_ext = ".xlsx"
+steps = [
+    { action = "focus" },
+    { action = "select", title = "Yêu cầu", control_type = "TabItem" },
+    { action = "click", auto_id = "btnXuatExcel", control_type = "Button" },
+    { action = "save_dialog" },
+    { action = "dismiss", window_title_re = "Thông báo", button_title_re = "OK|Không|No" },
+]
+```
+
+Danh sách loại bước có ghi chú ngay trong `config.toml`. Sửa xong thì tắt app và mở lại.
+Nếu file cấu hình sai, app báo dòng sai và không chạy.
+
+## Cấu trúc mã nguồn
+
+```
+src/bvubphache_automation/
+  main.py             khởi động app
+  config.py           đọc và kiểm tra config.toml
+  paths.py            thư mục cạnh file .exe
+  logs.py             log theo ngày + log cho màn hình
+  state.py            lưu trạng thái lần chạy
+  instance_lock.py    chỉ một app chạy cùng lúc
+  fileutils.py        đặt tên, chờ ghi xong, kiểm tra file Excel, dọn file cũ
+  core/schedule.py    lịch chạy (phút, ngày, khung giờ)
+  core/feature.py     khung chung của một chức năng
+  core/runner.py      bộ chạy một hàng việc
+  ehos/driver.py      bấm FPT.eHospital bằng pywinauto (UIA), theo tên control
+  features/           các chức năng (đăng ký trong features/__init__.py)
+    ehos_export.py    Auto Export Excel Ehos
+  ui/main_window.py   màn hình điều khiển (tkinter)
+  resources/config.example.toml
+tools/ehos_inspector.py   công cụ dò control
+scripts/build.ps1         đóng gói .exe
+tests/                    kiểm tra tự động (pytest)
+```
+
+Thêm chức năng mới: viết một lớp kế thừa `Feature` trong `features/`, có `key`, `name`, `run()` trả về
+`FeatureResult`, rồi thêm vào `build_features()`. Màn hình điều khiển tự hiện chức năng mới.
+
+## Phát triển
+
+Cần Python 3.11 trở lên (bản đóng gói dùng 3.12, chạy trên Windows 10/11).
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+pip install -e ".[dev]"
+pytest
+python -m bvubphache_automation          # mở app (config.toml tạo ở thư mục đang đứng)
+python -m bvubphache_automation --headless
+```
+
+Đóng gói trên máy Windows: `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`.
+Đẩy lên nhánh `main` thì GitHub Actions tự kiểm tra và đóng gói.
+
+## Quy ước phiên bản
+
+Theo [SemVer](https://semver.org/lang/vi/): `MAJOR.MINOR.PATCH`.
+
+- Sửa lỗi: tăng PATCH (0.1.0 → 0.1.1). Thêm chức năng: tăng MINOR (0.1.0 → 0.2.0).
+- Số phiên bản nằm duy nhất ở `src/bvubphache_automation/__init__.py`.
+- Mỗi lần phát hành: ghi vào `CHANGELOG.md`, commit, gắn tag `vX.Y.Z` và đẩy lên; Actions tự tạo bản phát hành.
+
+## Lộ trình
+
+- 0.2.0: gửi file Excel lên worker BVUBphache (import, chống trùng dòng).
+- 0.3.0: bắt đơn mới và in nhãn qua máy in USB.
+- Sau đó: tự tạo phiếu, online đơn eHospital (thay agent PowerShell cũ), báo lỗi qua Telegram, AI agent.
+
+Kế hoạch tổng: tài liệu *Kế hoạch tự động hóa phòng pha chế*.

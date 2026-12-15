@@ -1,0 +1,93 @@
+"""Khởi động app: đọc cấu hình, bật log, dựng bộ chạy, mở màn hình điều khiển."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from pathlib import Path
+
+from . import APP_NAME, __version__
+from .config import ConfigError, ensure_config_file, load_config
+from .core.runner import JobRunner
+from .features import build_features
+from .instance_lock import AlreadyRunningError, InstanceLock
+from .logs import setup_logging
+from .paths import AppPaths, app_base_dir
+from .state import StateStore
+
+log = logging.getLogger(__name__)
+
+
+def _show_error(message: str, headless: bool) -> None:
+    print(message, file=sys.stderr)
+    if headless:
+        return
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(APP_NAME, message)
+        root.destroy()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog=APP_NAME, description="Tự động hóa phòng pha chế")
+    parser.add_argument("--config", type=Path, help="đường dẫn config.toml (mặc định cạnh file .exe)")
+    parser.add_argument("--headless", action="store_true", help="chạy không có màn hình (để thử)")
+    parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    base = app_base_dir()
+    config_file = (args.config or base / "config.toml").resolve()
+
+    if ensure_config_file(config_file):
+        print(f"Đã tạo file cấu hình mẫu: {config_file}")
+    try:
+        cfg = load_config(config_file)
+    except ConfigError as exc:
+        _show_error(f"File cấu hình có lỗi, app chưa chạy được:\n\n{exc}", args.headless)
+        return 2
+
+    paths = AppPaths.build(config_file.parent, config_file, cfg.app.log_dir, cfg.app.export_dir)
+    paths.ensure()
+    memory_log = setup_logging(paths.log_dir, cfg.app.log_level, cfg.app.log_keep_days)
+
+    lock = InstanceLock(paths.data_dir / "app.lock")
+    try:
+        lock.acquire()
+    except AlreadyRunningError:
+        _show_error(f"{APP_NAME} đang chạy rồi (xem ở thanh tác vụ).", args.headless)
+        return 3
+
+    log.info("===== %s v%s khởi động =====", APP_NAME, __version__)
+    log.info("Cấu hình: %s", config_file)
+    runner = JobRunner(build_features(cfg, paths), StateStore(paths.data_dir / "state.json"))
+    if cfg.app.start_paused:
+        runner.pause()
+    runner.start()
+
+    try:
+        if args.headless:
+            log.info("Chạy không màn hình. Bấm Ctrl+C để dừng.")
+            while True:
+                time.sleep(1)
+        else:
+            from .ui.main_window import MainWindow
+
+            MainWindow(runner, memory_log, paths).run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        runner.stop()
+        log.info("===== %s đã tắt =====", APP_NAME)
+        lock.release()
+    return 0

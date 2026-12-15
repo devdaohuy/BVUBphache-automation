@@ -1,0 +1,144 @@
+"""Chức năng 1: Auto Export Excel Ehos.
+
+Theo lịch, bấm nút xuất Excel trên từng màn hình eHospital (Yêu cầu, Đã pha),
+lưu file vào thư mục cố định với tên theo giờ, kiểm tra file hợp lệ.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from ..config import EhosExportSection, ExportTarget
+from ..core.feature import Feature, FeatureResult
+from ..core.schedule import Schedule
+from ..ehos.driver import EhosDriver, NotConfiguredError
+from ..fileutils import (
+    cleanup_old_files,
+    content_fingerprint,
+    human_size,
+    make_export_path,
+    validate_export,
+    wait_for_stable_file,
+)
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class TargetResult:
+    ok: bool
+    message: str
+    not_configured: bool = False
+    path: Path | None = None
+    unchanged: bool = False
+
+
+class AutoExportExcelEhos(Feature):
+    key = "ehos_export"
+    name = "Auto Export Excel Ehos"
+
+    def __init__(
+        self,
+        cfg: EhosExportSection,
+        export_dir: Path,
+        driver_factory: Callable[[], EhosDriver],
+        now: Callable[[], datetime] = datetime.now,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        super().__init__(Schedule.from_config(cfg.schedule), cfg.enabled, cfg.max_failures_before_alert)
+        self.cfg = cfg
+        self.export_dir = export_dir
+        self._driver_factory = driver_factory
+        self._now = now
+        self._sleep = sleep
+        self._last_hash: dict[str, str] = {}
+        self.last_files: dict[str, Path] = {}
+
+    def run(self) -> FeatureResult:
+        if not self.cfg.targets:
+            return FeatureResult(False, "chưa khai báo màn hình cần xuất", not_configured=True)
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        driver = self._driver_factory()
+        results = {t.key: self._export_target(driver, t) for t in self.cfg.targets}
+
+        removed = cleanup_old_files(
+            self.export_dir,
+            [f"{t.file_prefix}_*" for t in self.cfg.targets],
+            self.cfg.keep_days,
+            self._now(),
+        )
+        if removed:
+            log.info("Đã xóa %d file xuất cũ hơn %d ngày", removed, self.cfg.keep_days)
+
+        parts = [f"{t.name}: {results[t.key].message}" for t in self.cfg.targets]
+        all_ok = all(r.ok for r in results.values())
+        all_not_configured = all(r.not_configured for r in results.values())
+        return FeatureResult(
+            ok=all_ok,
+            message=" | ".join(parts),
+            not_configured=all_not_configured,
+            details={k: str(r.path) if r.path else None for k, r in results.items()},
+        )
+
+    def _export_target(self, driver: EhosDriver, target: ExportTarget) -> TargetResult:
+        if not target.steps:
+            return TargetResult(False, "chưa có các bước bấm (chờ kết quả dò)", not_configured=True)
+
+        attempts = 1 + self.cfg.retries
+        last_error = ""
+        for attempt in range(1, attempts + 1):
+            output = make_export_path(self.export_dir, target.file_prefix, target.file_ext, self._now())
+            try:
+                produced = driver.run_steps(target.steps, output) or output
+            except NotConfiguredError as exc:
+                return TargetResult(False, str(exc), not_configured=True)
+            except Exception as exc:  # noqa: BLE001 - mọi lỗi bấm đều thử lại
+                last_error = str(exc)
+                log.warning("%s: lần %d/%d lỗi: %s", target.name, attempt, attempts, exc)
+                self._recover(driver)
+                continue
+
+            if not wait_for_stable_file(produced, self.cfg.file_timeout_seconds, sleep=self._sleep):
+                last_error = f"không thấy file sau {self.cfg.file_timeout_seconds:g} giây"
+                log.warning("%s: lần %d/%d: %s", target.name, attempt, attempts, last_error)
+                self._recover(driver)
+                continue
+
+            check = validate_export(produced, self.cfg.min_file_bytes)
+            if not check.ok:
+                last_error = f"file lỗi: {check.message}"
+                log.warning("%s: lần %d/%d: %s (%s)", target.name, attempt, attempts, last_error, produced.name)
+                _move_to_bad(produced)
+                continue
+
+            digest = content_fingerprint(produced)
+            if self.cfg.skip_unchanged and self._last_hash.get(target.key) == digest:
+                produced.unlink(missing_ok=True)
+                return TargetResult(True, "không có thay đổi so với lần trước", unchanged=True)
+            self._last_hash[target.key] = digest
+            self.last_files[target.key] = produced
+            return TargetResult(True, f"OK {produced.name} ({human_size(check.size)}, {check.kind})", path=produced)
+
+        return TargetResult(False, last_error or "lỗi không rõ")
+
+    @staticmethod
+    def _recover(driver: EhosDriver) -> None:
+        try:
+            driver.recover()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Tự phục hồi lỗi: %s", exc)
+
+
+def _move_to_bad(path: Path) -> None:
+    """Giữ file hỏng trong thư mục _loi để xem lại, không để lẫn với file tốt."""
+    try:
+        bad_dir = path.parent / "_loi"
+        bad_dir.mkdir(exist_ok=True)
+        path.replace(bad_dir / path.name)
+    except OSError:
+        pass

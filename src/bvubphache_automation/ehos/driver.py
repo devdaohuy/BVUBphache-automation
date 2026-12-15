@@ -1,0 +1,290 @@
+"""Điều khiển cửa sổ FPT.eHospital bằng pywinauto (backend UIA).
+
+App bấm theo tên control (tiêu đề, auto_id, loại control), không bấm theo tọa độ,
+nên eHospital đổi kích thước cửa sổ vẫn chạy. Các bước bấm khai báo trong config.toml.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol, Sequence
+
+from ..config import EhospitalSection, Step
+from ..fileutils import find_newest_file, wait_for_stable_file
+
+log = logging.getLogger(__name__)
+
+# Tiêu đề hộp thoại lưu file của Windows (tiếng Anh và tiếng Việt).
+DEFAULT_SAVE_TITLE_RE = r"(?i)save as|save file|lưu thành|lưu dưới dạng|lưu tệp|lưu|export|xuất"
+SAVE_FILENAME_AUTO_ID = "1001"  # ô "File name" trong hộp thoại Save As chuẩn
+SAVE_BUTTON_AUTO_ID = "1"  # nút "Save"
+
+
+class DriverError(Exception):
+    """Lỗi khi bấm eHospital."""
+
+
+class NotConfiguredError(DriverError):
+    """Chưa khai báo đủ trong config.toml."""
+
+
+class StepError(DriverError):
+    def __init__(self, index: int, step: Step, message: str):
+        super().__init__(f"Bước {index} ({step.describe()}): {message}")
+        self.index = index
+        self.step = step
+
+
+class EhosDriver(Protocol):
+    def run_steps(self, steps: Sequence[Step], output_path: Path) -> Path | None:
+        """Chạy các bước. Trả về đường dẫn file đã lưu (nếu bước nào lưu file)."""
+
+    def recover(self) -> None:
+        """Dọn hộp thoại kẹt để lần sau chạy lại được."""
+
+
+def format_value(value: str, output_path: Path) -> str:
+    return value.format(today=datetime.now(), output_path=output_path, output_dir=output_path.parent)
+
+
+class PywinautoEhosDriver:
+    def __init__(self, cfg: EhospitalSection):
+        self.cfg = cfg
+        self._app: Any = None
+        self._main: Any = None
+
+    # ------------------------------------------------------------ kết nối
+
+    def _pywinauto(self):
+        try:
+            import pywinauto  # noqa: F401
+            from pywinauto import Application, Desktop
+            from pywinauto.findwindows import ElementAmbiguousError, ElementNotFoundError
+            from pywinauto.timings import TimeoutError as PwaTimeout
+        except ImportError as exc:  # chạy trên máy không phải Windows
+            raise DriverError("Thiếu thư viện pywinauto (chỉ chạy được trên Windows)") from exc
+        return Application, Desktop, (ElementNotFoundError, ElementAmbiguousError, PwaTimeout)
+
+    def connect(self) -> Any:
+        if not self.cfg.main_window_title_re:
+            raise NotConfiguredError("chưa khai báo tên cửa sổ eHospital (ehospital.main_window_title_re)")
+        Application, _, lookup_errors = self._pywinauto()
+        try:
+            app = Application(backend="uia").connect(
+                title_re=self.cfg.main_window_title_re, timeout=self.cfg.timeout_seconds, found_index=0
+            )
+            main = app.window(title_re=self.cfg.main_window_title_re, found_index=0)
+            main.wait("exists visible", timeout=self.cfg.timeout_seconds)
+        except lookup_errors as exc:
+            raise DriverError("không thấy cửa sổ eHospital. eHospital đã mở và đăng nhập chưa?") from exc
+        try:
+            if main.is_minimized():
+                main.restore()
+        except Exception:  # noqa: BLE001 - một số cửa sổ không hỗ trợ
+            pass
+        self._app, self._main = app, main
+        return main
+
+    # ------------------------------------------------------------ tìm control
+
+    def _timeout(self, step: Step, default: float | None = None) -> float:
+        if step.timeout is not None:
+            return step.timeout
+        return self.cfg.timeout_seconds if default is None else default
+
+    def _find_window(self, title_re: str, timeout: float) -> Any:
+        """Tìm cửa sổ con/hộp thoại theo tiêu đề.
+
+        Thử trong cửa sổ chính trước (hộp thoại có chủ thường nằm ở đây trong cây UIA),
+        rồi tới các cửa sổ cấp cao của eHospital. Trả về WindowSpecification hoặc None.
+        """
+        _, _, lookup_errors = self._pywinauto()
+        deadline = time.monotonic() + timeout
+        while True:
+            candidates = [self._main.child_window(title_re=title_re, control_type="Window", found_index=0)]
+            if self._app is not None:
+                candidates.append(self._app.window(title_re=title_re, found_index=0))
+            for spec in candidates:
+                try:
+                    if spec.exists(timeout=0):
+                        return spec
+                except lookup_errors:
+                    continue
+                except Exception:  # noqa: BLE001
+                    continue
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.3)
+
+    def _scope(self, step: Step, index: int) -> Any:
+        title_re = step.params.get("window_title_re")
+        if not title_re:
+            return self._main
+        win = self._find_window(title_re, self._timeout(step))
+        if win is None:
+            raise StepError(index, step, f"không thấy cửa sổ khớp {title_re!r}")
+        return win
+
+    def _find(self, step: Step, index: int) -> Any:
+        _, _, lookup_errors = self._pywinauto()
+        scope = self._scope(step, index)
+        spec = scope.child_window(**step.criteria)
+        try:
+            spec.wait("exists visible", timeout=self._timeout(step))
+            return spec.wrapper_object()
+        except lookup_errors as exc:
+            raise StepError(index, step, "không thấy control trên màn hình") from exc
+
+    # ------------------------------------------------------------ các bước
+
+    def run_steps(self, steps: Sequence[Step], output_path: Path) -> Path | None:
+        if not steps:
+            raise NotConfiguredError("chưa có các bước bấm (chờ kết quả công cụ dò)")
+        self.connect()
+        produced: Path | None = None
+        for i, step in enumerate(steps, start=1):
+            log.debug("Bước %d: %s", i, step.describe())
+            try:
+                result = self._run_step(i, step, output_path)
+            except StepError as exc:
+                if step.optional:
+                    log.debug("Bỏ qua bước tùy chọn: %s", exc)
+                    continue
+                raise
+            except DriverError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - lỗi lạ từ pywinauto/comtypes
+                if step.optional:
+                    log.debug("Bỏ qua bước tùy chọn %d: %s", i, exc)
+                    continue
+                raise StepError(i, step, f"{type(exc).__name__}: {exc}") from exc
+            if result is not None:
+                produced = result
+            if self.cfg.step_delay_seconds > 0:
+                time.sleep(self.cfg.step_delay_seconds)
+        return produced
+
+    def _run_step(self, i: int, step: Step, output_path: Path) -> Path | None:
+        a = step.action
+        p = step.params
+        if a == "focus":
+            self._main.set_focus()
+        elif a == "click":
+            ctrl = self._find(step, i)
+            if p.get("method", "click") == "invoke":
+                try:
+                    ctrl.invoke()
+                except Exception:  # noqa: BLE001 - control không hỗ trợ Invoke
+                    ctrl.click_input()
+            else:
+                ctrl.set_focus()
+                ctrl.click_input()
+        elif a == "select":
+            self._find(step, i).select()
+        elif a == "type":
+            ctrl = self._find(step, i)
+            value = format_value(p["value"], output_path)
+            try:
+                ctrl.set_edit_text(value)
+            except Exception:  # noqa: BLE001
+                ctrl.set_focus()
+                ctrl.type_keys("^a{BACKSPACE}" + _escape_keys(value), with_spaces=True)
+        elif a == "key":
+            scope = self._scope(step, i)
+            scope.set_focus()
+            scope.type_keys(format_value(p["value"], output_path), with_spaces=True)
+        elif a == "wait":
+            time.sleep(float(p["seconds"]))
+        elif a == "wait_for":
+            self._find(step, i)
+        elif a == "save_dialog":
+            return self._save_dialog(i, step, output_path)
+        elif a == "pick_latest_file":
+            return self._pick_latest_file(i, step, output_path)
+        elif a == "dismiss":
+            self._dismiss(i, step)
+        else:  # pragma: no cover - config đã kiểm tra
+            raise StepError(i, step, "loại bước không hỗ trợ")
+        return None
+
+    def _save_dialog(self, i: int, step: Step, output_path: Path) -> Path:
+        title_re = step.params.get("window_title_re") or DEFAULT_SAVE_TITLE_RE
+        dlg = self._find_window(title_re, self._timeout(step))
+        if dlg is None:
+            raise StepError(i, step, "không thấy hộp thoại lưu file")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        name_box = dlg.child_window(
+            auto_id=step.params.get("filename_auto_id", SAVE_FILENAME_AUTO_ID), control_type="Edit"
+        )
+        name_box.wait("exists enabled", timeout=self._timeout(step, 10))
+        name_box.set_edit_text(str(output_path))
+        save_btn = dlg.child_window(auto_id=step.params.get("save_auto_id", SAVE_BUTTON_AUTO_ID), control_type="Button")
+        save_btn.wait("exists enabled", timeout=self._timeout(step, 10))
+        save_btn.click_input()
+        log.debug("Đã bấm Save: %s", output_path)
+        return output_path
+
+    def _pick_latest_file(self, i: int, step: Step, output_path: Path) -> Path:
+        source = Path(step.params["source_dir"]).expanduser()
+        pattern = step.params.get("pattern", "*.xls*")
+        started = time.time() - 2
+        deadline = time.monotonic() + self._timeout(step, 60)
+        while time.monotonic() < deadline:
+            newest = find_newest_file(source, pattern, started)
+            if newest is not None and wait_for_stable_file(newest, timeout=10):
+                target = output_path.with_suffix(newest.suffix.lower())
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(newest), str(target))
+                return target
+            time.sleep(0.5)
+        raise StepError(i, step, f"không thấy file mới trong {source}")
+
+    def _dismiss(self, i: int, step: Step) -> None:
+        dlg = self._find_window(step.params["window_title_re"], self._timeout(step, 3))
+        if dlg is None:
+            raise StepError(i, step, "không có hộp thông báo")
+        btn = dlg.child_window(title_re=step.params["button_title_re"], control_type="Button", found_index=0)
+        btn.wait("exists enabled", timeout=5)
+        btn.click_input()
+
+    # ------------------------------------------------------------ tự phục hồi
+
+    def recover(self) -> None:
+        """Đóng các hộp thoại chuẩn của Windows (#32770) đang kẹt rồi đưa eHospital lên trước.
+
+        Không bấm ESC và không đóng form của eHospital để tránh mất dữ liệu đang nhập.
+        """
+        if self._app is None:
+            return
+        closed = 0
+        try:
+            for win in self._app.windows():
+                try:
+                    if win.class_name() == "#32770":
+                        win.close()
+                        closed += 1
+                except Exception:  # noqa: BLE001
+                    continue
+            if self._main is not None:
+                for child in self._main.children(control_type="Window"):
+                    try:
+                        if child.class_name() == "#32770":
+                            child.close()
+                            closed += 1
+                    except Exception:  # noqa: BLE001
+                        continue
+                self._main.set_focus()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Tự phục hồi không trọn vẹn: %s", exc)
+        if closed:
+            log.warning("Tự phục hồi: đã đóng %d hộp thoại kẹt", closed)
+
+
+def _escape_keys(text: str) -> str:
+    """Thoát các ký tự đặc biệt của type_keys."""
+    return re.sub(r"([{}+^%~()])", r"{\1}", text)

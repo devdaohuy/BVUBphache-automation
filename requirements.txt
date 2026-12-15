@@ -1,0 +1,2 @@
+# Thư viện cần để chạy app (chỉ cài được trên Windows)
+pywinauto>=0.6.8; sys_platform == "win32"

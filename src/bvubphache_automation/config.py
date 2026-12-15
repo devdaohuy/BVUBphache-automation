@@ -1,0 +1,276 @@
+"""Đọc và kiểm tra file cấu hình config.toml."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass, field
+from datetime import time
+from pathlib import Path
+from typing import Any
+
+from .paths import resource_dir
+
+CRITERIA_KEYS = frozenset({"title", "title_re", "auto_id", "control_type", "class_name", "found_index"})
+COMMON_KEYS = frozenset({"action", "optional", "timeout", "note"})
+
+# Mỗi loại bước được phép có thêm những khóa nào (ngoài COMMON_KEYS).
+ACTION_KEYS: dict[str, frozenset[str]] = {
+    "focus": frozenset(),
+    "click": CRITERIA_KEYS | {"window_title_re", "method"},
+    "select": CRITERIA_KEYS | {"window_title_re"},
+    "type": CRITERIA_KEYS | {"window_title_re", "value"},
+    "key": frozenset({"window_title_re", "value"}),
+    "wait": frozenset({"seconds"}),
+    "wait_for": CRITERIA_KEYS | {"window_title_re"},
+    "save_dialog": frozenset({"window_title_re", "filename_auto_id", "save_auto_id"}),
+    "pick_latest_file": frozenset({"source_dir", "pattern"}),
+    "dismiss": frozenset({"window_title_re", "button_title_re"}),
+}
+NEEDS_CRITERIA = frozenset({"click", "select", "type", "wait_for"})
+
+
+class ConfigError(Exception):
+    """File cấu hình sai."""
+
+
+@dataclass(frozen=True)
+class Step:
+    action: str
+    params: dict[str, Any]
+    optional: bool = False
+    timeout: float | None = None
+
+    @property
+    def criteria(self) -> dict[str, Any]:
+        return {k: v for k, v in self.params.items() if k in CRITERIA_KEYS}
+
+    def describe(self) -> str:
+        crit = ", ".join(f"{k}={v!r}" for k, v in self.criteria.items())
+        return f"{self.action}({crit})" if crit else self.action
+
+
+@dataclass(frozen=True)
+class ExportTarget:
+    key: str
+    name: str
+    file_prefix: str
+    file_ext: str
+    steps: tuple[Step, ...]
+
+
+@dataclass(frozen=True)
+class ScheduleConfig:
+    interval_minutes: float
+    active_days: frozenset[int]
+    active_from: time
+    active_to: time
+
+
+@dataclass(frozen=True)
+class AppSection:
+    export_dir: str = "exports"
+    log_dir: str = "logs"
+    log_keep_days: int = 30
+    log_level: str = "INFO"
+    start_paused: bool = False
+
+
+@dataclass(frozen=True)
+class EhospitalSection:
+    main_window_title_re: str = ""
+    timeout_seconds: float = 20
+    step_delay_seconds: float = 0.5
+
+
+@dataclass(frozen=True)
+class EhosExportSection:
+    enabled: bool = True
+    schedule: ScheduleConfig = field(
+        default_factory=lambda: ScheduleConfig(5, frozenset({1, 2, 3, 4, 5, 6}), time(7, 0), time(17, 0))
+    )
+    keep_days: int = 7
+    retries: int = 1
+    max_failures_before_alert: int = 2
+    file_timeout_seconds: float = 60
+    min_file_bytes: int = 512
+    skip_unchanged: bool = True
+    targets: tuple[ExportTarget, ...] = ()
+
+
+@dataclass(frozen=True)
+class Config:
+    app: AppSection
+    ehospital: EhospitalSection
+    ehos_export: EhosExportSection
+    source_path: Path | None = None
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _type_check(value: Any, expected: type | tuple[type, ...], where: str) -> Any:
+    if isinstance(value, bool) and expected in (int, float, (int, float)):
+        raise ConfigError(f"{where}: phải là số, không phải true/false")
+    if not isinstance(value, expected):
+        raise ConfigError(f"{where}: kiểu dữ liệu không đúng ({type(value).__name__})")
+    return value
+
+
+def _get(section: dict, key: str, default: Any, expected: type | tuple[type, ...], where: str) -> Any:
+    if key not in section:
+        return default
+    return _type_check(section[key], expected, f"{where}.{key}")
+
+
+def _parse_time(value: Any, where: str) -> time:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{1,2}:\d{2}", value):
+        raise ConfigError(f"{where}: giờ phải có dạng \"HH:MM\", ví dụ \"07:00\"")
+    hh, mm = (int(x) for x in value.split(":"))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ConfigError(f"{where}: giờ không hợp lệ ({value})")
+    return time(hh, mm)
+
+
+def _check_regex(value: str, where: str) -> None:
+    try:
+        re.compile(value)
+    except re.error as exc:
+        raise ConfigError(f"{where}: biểu thức chính quy sai ({exc})") from exc
+
+
+def parse_step(raw: Any, where: str) -> Step:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where}: mỗi bước phải có dạng {{ action = \"...\", ... }}")
+    action = raw.get("action")
+    if action not in ACTION_KEYS:
+        allowed = ", ".join(sorted(ACTION_KEYS))
+        raise ConfigError(f"{where}: action {action!r} không hợp lệ (dùng một trong: {allowed})")
+    allowed_keys = ACTION_KEYS[action] | COMMON_KEYS
+    unknown = sorted(set(raw) - allowed_keys)
+    if unknown:
+        raise ConfigError(f"{where}: bước {action} không dùng khóa {', '.join(unknown)}")
+    params = {k: v for k, v in raw.items() if k not in COMMON_KEYS}
+    if action in NEEDS_CRITERIA and not (set(params) & CRITERIA_KEYS):
+        raise ConfigError(f"{where}: bước {action} cần ít nhất một trong title, title_re, auto_id, control_type")
+    if action in ("type", "key") and not isinstance(params.get("value"), str):
+        raise ConfigError(f"{where}: bước {action} cần value = \"...\"")
+    if action == "wait":
+        _type_check(params.get("seconds"), (int, float), f"{where}.seconds")
+    if action == "dismiss" and not (params.get("window_title_re") and params.get("button_title_re")):
+        raise ConfigError(f"{where}: bước dismiss cần window_title_re và button_title_re")
+    if action == "pick_latest_file" and not isinstance(params.get("source_dir"), str):
+        raise ConfigError(f"{where}: bước pick_latest_file cần source_dir = \"...\"")
+    if params.get("method", "click") not in ("click", "invoke"):
+        raise ConfigError(f"{where}: method chỉ nhận \"click\" hoặc \"invoke\"")
+    for key in ("title_re", "window_title_re", "button_title_re"):
+        if key in params:
+            _check_regex(_type_check(params[key], str, f"{where}.{key}"), f"{where}.{key}")
+    if "found_index" in params:
+        _type_check(params["found_index"], int, f"{where}.found_index")
+    optional = raw.get("optional", action == "dismiss")
+    _type_check(optional, bool, f"{where}.optional")
+    timeout = raw.get("timeout")
+    if timeout is not None:
+        timeout = float(_type_check(timeout, (int, float), f"{where}.timeout"))
+    return Step(action=action, params=params, optional=optional, timeout=timeout)
+
+
+def _parse_target(raw: Any, index: int) -> ExportTarget:
+    where = f"ehos_export.targets[{index + 1}]"
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where}: sai định dạng")
+    key = _get(raw, "key", "", str, where)
+    if not re.fullmatch(r"[a-z0-9_]+", key or ""):
+        raise ConfigError(f"{where}.key: chỉ dùng chữ thường không dấu, số và dấu _")
+    name = _get(raw, "name", key, str, where)
+    prefix = _get(raw, "file_prefix", key, str, where)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", prefix):
+        raise ConfigError(f"{where}.file_prefix: chỉ dùng chữ không dấu, số, - và _")
+    ext = _get(raw, "file_ext", ".xlsx", str, where)
+    if not re.fullmatch(r"\.[A-Za-z0-9]{2,5}", ext):
+        raise ConfigError(f"{where}.file_ext: phải có dạng \".xlsx\" hoặc \".xls\"")
+    raw_steps = _get(raw, "steps", [], list, where)
+    steps = tuple(parse_step(s, f"{where}.steps[{i + 1}]") for i, s in enumerate(raw_steps))
+    return ExportTarget(key=key, name=name, file_prefix=prefix, file_ext=ext.lower(), steps=steps)
+
+
+def parse_config(data: dict, source_path: Path | None = None) -> Config:
+    app_raw = _get(data, "app", {}, dict, "config")
+    ehos_raw = _get(data, "ehospital", {}, dict, "config")
+    exp_raw = _get(data, "ehos_export", {}, dict, "config")
+
+    level = _get(app_raw, "log_level", "INFO", str, "app").upper()
+    if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+        raise ConfigError("app.log_level: dùng DEBUG, INFO, WARNING hoặc ERROR")
+    app = AppSection(
+        export_dir=_get(app_raw, "export_dir", "exports", str, "app") or "exports",
+        log_dir=_get(app_raw, "log_dir", "logs", str, "app") or "logs",
+        log_keep_days=_get(app_raw, "log_keep_days", 30, int, "app"),
+        log_level=level,
+        start_paused=_get(app_raw, "start_paused", False, bool, "app"),
+    )
+
+    title_re = _get(ehos_raw, "main_window_title_re", "", str, "ehospital")
+    if title_re:
+        _check_regex(title_re, "ehospital.main_window_title_re")
+    ehospital = EhospitalSection(
+        main_window_title_re=title_re,
+        timeout_seconds=float(_get(ehos_raw, "timeout_seconds", 20, (int, float), "ehospital")),
+        step_delay_seconds=float(_get(ehos_raw, "step_delay_seconds", 0.5, (int, float), "ehospital")),
+    )
+
+    interval = float(_get(exp_raw, "interval_minutes", 5, (int, float), "ehos_export"))
+    if interval < 1:
+        raise ConfigError("ehos_export.interval_minutes: tối thiểu 1 phút")
+    days = _get(exp_raw, "active_days", [1, 2, 3, 4, 5, 6], list, "ehos_export")
+    if not days or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 7 for d in days):
+        raise ConfigError("ehos_export.active_days: danh sách số từ 1 (Thứ 2) đến 7 (Chủ nhật)")
+    active_from = _parse_time(exp_raw.get("active_from", "07:00"), "ehos_export.active_from")
+    active_to = _parse_time(exp_raw.get("active_to", "17:00"), "ehos_export.active_to")
+    if active_from >= active_to:
+        raise ConfigError("ehos_export: active_from phải sớm hơn active_to")
+
+    targets_raw = _get(exp_raw, "targets", [], list, "ehos_export")
+    targets = tuple(_parse_target(t, i) for i, t in enumerate(targets_raw))
+    keys = [t.key for t in targets]
+    if len(keys) != len(set(keys)):
+        raise ConfigError("ehos_export.targets: có hai màn hình trùng key")
+
+    ehos_export = EhosExportSection(
+        enabled=_get(exp_raw, "enabled", True, bool, "ehos_export"),
+        schedule=ScheduleConfig(interval, frozenset(days), active_from, active_to),
+        keep_days=_get(exp_raw, "keep_days", 7, int, "ehos_export"),
+        retries=max(0, _get(exp_raw, "retries", 1, int, "ehos_export")),
+        max_failures_before_alert=max(1, _get(exp_raw, "max_failures_before_alert", 2, int, "ehos_export")),
+        file_timeout_seconds=float(_get(exp_raw, "file_timeout_seconds", 60, (int, float), "ehos_export")),
+        min_file_bytes=_get(exp_raw, "min_file_bytes", 512, int, "ehos_export"),
+        skip_unchanged=_get(exp_raw, "skip_unchanged", True, bool, "ehos_export"),
+        targets=targets,
+    )
+    return Config(app=app, ehospital=ehospital, ehos_export=ehos_export, source_path=source_path)
+
+
+def example_config_path() -> Path:
+    return resource_dir() / "config.example.toml"
+
+
+def ensure_config_file(path: Path) -> bool:
+    """Tạo config.toml từ file mẫu nếu chưa có. Trả về True nếu vừa tạo."""
+    if path.exists():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(example_config_path(), path)
+    return True
+
+
+def load_config(path: Path) -> Config:
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError as exc:
+        raise ConfigError(f"Không tìm thấy file cấu hình {path}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"File cấu hình {path.name} sai cú pháp: {exc}") from exc
+    return parse_config(data, source_path=path)

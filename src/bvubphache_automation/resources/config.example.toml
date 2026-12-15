@@ -1,0 +1,91 @@
+# ============================================================
+#  Cấu hình BVUBphache-automation
+#  Sửa xong thì tắt app và mở lại để áp dụng.
+#  Đường dẫn tương đối tính từ thư mục chứa file .exe.
+# ============================================================
+
+[app]
+# Thư mục lưu file Excel xuất từ eHospital.
+export_dir = "exports"
+# Thư mục ghi log (mỗi ngày một file).
+log_dir = "logs"
+# Giữ log bao nhiêu ngày.
+log_keep_days = 30
+# Mức log: "DEBUG", "INFO", "WARNING", "ERROR".
+log_level = "INFO"
+# true = mở app lên thì đứng chờ, phải bấm "Chạy theo lịch" mới chạy.
+start_paused = false
+
+
+[ehospital]
+# Nhận diện cửa sổ chính của FPT.eHospital theo tiêu đề (biểu thức chính quy).
+# CHƯA BIẾT: điền theo kết quả công cụ dò (ehos-inspector.exe), ví dụ ".*eHospital.*"
+main_window_title_re = ""
+# Chờ tối đa bao nhiêu giây cho mỗi cửa sổ / nút xuất hiện.
+timeout_seconds = 20
+# Nghỉ giữa các bước bấm (giây) để eHospital kịp phản hồi.
+step_delay_seconds = 0.5
+
+
+[ehos_export]
+# Chức năng "Auto Export Excel Ehos": tự bấm nút xuất Excel trên eHospital.
+enabled = true
+# Chạy mỗi bao nhiêu phút.
+interval_minutes = 5
+# Ngày chạy: 1 = Thứ 2 ... 6 = Thứ 7, 7 = Chủ nhật.
+active_days = [1, 2, 3, 4, 5, 6]
+# Khung giờ chạy trong ngày.
+active_from = "07:00"
+active_to = "17:00"
+# Tự xóa file xuất cũ hơn số ngày này (0 = không xóa).
+keep_days = 7
+# Thử lại bao nhiêu lần khi một lần xuất bị lỗi.
+retries = 1
+# Lỗi liên tiếp bao nhiêu lần thì báo "Lỗi liên tiếp" (sau này gửi Telegram).
+max_failures_before_alert = 2
+# Chờ file Excel ghi xong tối đa bao nhiêu giây.
+file_timeout_seconds = 60
+# File nhỏ hơn số byte này coi như hỏng.
+min_file_bytes = 512
+# true = file mới giống hệt file lần trước thì bỏ, không lưu thêm.
+skip_unchanged = true
+
+# Mỗi [[ehos_export.targets]] là một màn hình cần xuất Excel.
+# "steps" là các bước app bấm lần lượt. Các bước đang để trống, chờ kết quả công cụ dò.
+#
+# Các loại bước (action):
+#   click      bấm một nút / tab. Tìm theo title, title_re, auto_id, control_type, class_name, found_index.
+#              method = "click" (mặc định, bấm chuột thật) hoặc "invoke" (không cần chuột).
+#   select     chọn một tab / dòng / mục trong danh sách.
+#   type       gõ chữ vào ô, value = "..." (dùng được {today:%d/%m/%Y} cho ngày hôm nay).
+#   key        gửi phím, value = "{ENTER}", "{ESC}", "^a" (Ctrl+A)...
+#   wait       nghỉ, seconds = 2
+#   wait_for   chờ một nút / ô xuất hiện.
+#   focus      đưa cửa sổ eHospital lên trước.
+#   save_dialog       điền đường dẫn file vào hộp thoại "Save As" của Windows rồi bấm Save.
+#   pick_latest_file  nếu eHospital tự lưu file vào một thư mục: lấy file mới nhất ở source_dir.
+#   dismiss    đóng hộp thông báo nếu có (window_title_re, button_title_re). Không có thì bỏ qua.
+# Thêm window_title_re = "..." vào bước click/type để bấm trong một cửa sổ khác cửa sổ chính.
+# Thêm optional = true để bước đó không có cũng không báo lỗi.
+
+[[ehos_export.targets]]
+key = "yeu_cau"
+name = "Yêu cầu"
+file_prefix = "YeuCau"
+file_ext = ".xlsx"
+steps = [
+    # Ví dụ, sẽ sửa theo kết quả dò:
+    # { action = "focus" },
+    # { action = "click", title = "Yêu cầu", control_type = "TabItem" },
+    # { action = "click", title = "Xuất Excel", control_type = "Button" },
+    # { action = "save_dialog" },
+    # { action = "dismiss", window_title_re = "Thông báo|Information", button_title_re = "OK|Không|No" },
+]
+
+[[ehos_export.targets]]
+key = "da_pha"
+name = "Đã pha"
+file_prefix = "DaPha"
+file_ext = ".xlsx"
+steps = [
+]

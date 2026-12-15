@@ -1,0 +1,121 @@
+"""Ghi log: mỗi ngày một file + giữ log gần nhất trong bộ nhớ cho màn hình điều khiển."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections import deque
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+FILE_PREFIX = "app"
+
+
+class DailyFileHandler(logging.Handler):
+    """Ghi vào logs/app-YYYY-MM-DD.log, sang ngày mới thì mở file mới."""
+
+    def __init__(self, log_dir: Path, prefix: str = FILE_PREFIX):
+        super().__init__()
+        self.log_dir = log_dir
+        self.prefix = prefix
+        self._day: date | None = None
+        self._stream = None
+
+    def current_file(self) -> Path:
+        return self.log_dir / f"{self.prefix}-{date.today():%Y-%m-%d}.log"
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            today = date.today()
+            if self._stream is None or today != self._day:
+                if self._stream is not None:
+                    self._stream.close()
+                self.log_dir.mkdir(parents=True, exist_ok=True)
+                self._stream = open(self.current_file(), "a", encoding="utf-8")
+                self._day = today
+            self._stream.write(self.format(record) + "\n")
+            self._stream.flush()
+        except Exception:  # pragma: no cover - không để lỗi ghi log làm sập app
+            self.handleError(record)
+
+    def close(self) -> None:
+        with self.lock:
+            if self._stream is not None:
+                self._stream.close()
+                self._stream = None
+        super().close()
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    seq: int
+    time: datetime
+    level: int
+    text: str
+
+
+class MemoryLogHandler(logging.Handler):
+    """Giữ N dòng log gần nhất để màn hình điều khiển hiển thị."""
+
+    def __init__(self, capacity: int = 2000):
+        super().__init__()
+        self._entries: deque[LogEntry] = deque(maxlen=capacity)
+        self._seq = 0
+        self._guard = threading.Lock()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        text = self.format(record)
+        with self._guard:
+            self._seq += 1
+            self._entries.append(LogEntry(self._seq, datetime.fromtimestamp(record.created), record.levelno, text))
+
+    def since(self, seq: int) -> list[LogEntry]:
+        with self._guard:
+            return [e for e in self._entries if e.seq > seq]
+
+
+def cleanup_old_logs(log_dir: Path, keep_days: int, today: date | None = None) -> int:
+    if keep_days <= 0 or not log_dir.exists():
+        return 0
+    cutoff = (today or date.today()) - timedelta(days=keep_days)
+    removed = 0
+    for f in log_dir.glob(f"{FILE_PREFIX}-*.log"):
+        try:
+            day = datetime.strptime(f.stem[len(FILE_PREFIX) + 1 :], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if day < cutoff:
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> MemoryLogHandler:
+    formatter = logging.Formatter(LOG_FORMAT, DATE_FORMAT)
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    for h in list(root.handlers):
+        root.removeHandler(h)
+
+    file_handler = DailyFileHandler(log_dir)
+    file_handler.setLevel(level)
+    file_handler.setFormatter(formatter)
+    root.addHandler(file_handler)
+
+    memory = MemoryLogHandler()
+    memory.setLevel(level)
+    memory.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%H:%M:%S"))
+    root.addHandler(memory)
+
+    # Bớt log rác của thư viện bấm giao diện.
+    for noisy in ("comtypes", "pywinauto"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    cleanup_old_logs(log_dir, keep_days)
+    return memory

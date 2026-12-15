@@ -1,0 +1,47 @@
+name: Kiểm tra và đóng gói
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: python -m pytest -q
+
+  build-windows:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Đóng gói .exe
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Tải file đóng gói lên (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BVUBphache-automation-windows
+          path: dist/*-windows.zip
+          retention-days: 30
+      - name: Tạo bản phát hành khi gắn tag vX.Y.Z
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" (Get-ChildItem dist/*-windows.zip).FullName --title "${{ github.ref_name }}" --notes-file CHANGELOG.md
