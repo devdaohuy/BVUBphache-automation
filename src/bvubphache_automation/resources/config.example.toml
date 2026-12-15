@@ -58,7 +58,7 @@ skip_unchanged = true
 #              method = "click" (mặc định, bấm chuột thật) hoặc "invoke" (không cần chuột).
 #   select     chọn một tab / dòng / mục trong danh sách.
 #   type       gõ chữ vào ô, value = "..." (dùng được {today:%d/%m/%Y} cho ngày hôm nay).
-#   key        gửi phím, value = "{ENTER}", "{ESC}", "^a" (Ctrl+A)...
+#   key        gửi phím, value = "{ENTER}", "{DOWN}", "{ESC}", "^a" (Ctrl+A)... Viết thẳng, không cần {{ }}.
 #   wait       nghỉ, seconds = 2
 #   wait_for   chờ một nút / ô xuất hiện.
 #   focus      đưa cửa sổ eHospital lên trước.

@@ -2,6 +2,18 @@
 
 Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [0.1.1] - 2026-12-16
+
+### Sửa
+- Mã phím như `{DOWN}`, `{ENTER}` trong bước `key` / `type` nay viết thẳng được (trước phải viết `{{DOWN}}`;
+  cách viết cũ vẫn chạy). `{today}` không ghi định dạng thì ra ngày kiểu 16/12/2026.
+- Hộp lưu file "Save file:" của eHospital: tìm được ô File name dạng Pane / ComboBox, có cách dự phòng Alt+N;
+  không thấy nút Save thì bấm Enter.
+- Khi mở 2 cửa sổ eHospital, app chọn cửa sổ đang hiện và lớn nhất.
+
+### Thêm
+- Mỗi phiên bản mới tự có bản phát hành trên trang Releases của GitHub, tải `.zip` không cần đăng nhập.
+
 ## [0.1.0] - 2026-12-15
 
 ### Thêm

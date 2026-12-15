@@ -50,9 +50,18 @@ jobs:
           name: BVUBphache-automation-windows
           path: dist/*-windows.zip
           retention-days: 30
-      - name: Tạo bản phát hành khi gắn tag vX.Y.Z
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Tạo bản phát hành (Releases) cho phiên bản mới
+        # Mỗi lần đẩy lên main hoặc gắn tag: nếu phiên bản trong __init__.py chưa có bản phát hành thì tạo,
+        # để tải file .zip trên trang Releases mà không cần đăng nhập GitHub.
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" (Get-ChildItem dist/*-windows.zip).FullName --title "${{ github.ref_name }}" --notes-file CHANGELOG.md
+        run: |
+          $ver = (Select-String -Path src/bvubphache_automation/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "v$ver"
+          $zip = (Get-ChildItem dist/*-windows.zip).FullName
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Đã có bản phát hành $tag, bỏ qua"; exit 0 }
+          gh release create $tag $zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "BVUBphache-automation $tag" --notes-file CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw "Không tạo được bản phát hành $tag" }

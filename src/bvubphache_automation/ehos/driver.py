@@ -48,8 +48,30 @@ class EhosDriver(Protocol):
         """Dọn hộp thoại kẹt để lần sau chạy lại được."""
 
 
-def format_value(value: str, output_path: Path) -> str:
-    return value.format(today=datetime.now(), output_path=output_path, output_dir=output_path.parent)
+_PLACEHOLDER_RE = re.compile(r"\{\{|\}\}|\{(today|output_path|output_dir)(?::([^{}]*))?\}")
+
+
+def format_value(value: str, output_path: Path, now: datetime | None = None) -> str:
+    """Thay {today:%d/%m/%Y}, {output_path}, {output_dir} trong value.
+
+    Mã phím của pywinauto như {DOWN}, {ENTER}, {TAB} được giữ nguyên.
+    {{ và }} vẫn đổi thành { và } để cấu hình cũ (viết {{DOWN}}) chạy được.
+    """
+    now = now or datetime.now()
+
+    def repl(m: re.Match) -> str:
+        token = m.group(0)
+        if token == "{{":
+            return "{"
+        if token == "}}":
+            return "}"
+        name, spec = m.group(1), m.group(2)
+        if name == "today":
+            return now.strftime(spec) if spec else now.strftime("%d/%m/%Y")
+        path = output_path if name == "output_path" else output_path.parent
+        return str(path)
+
+    return _PLACEHOLDER_RE.sub(repl, value)
 
 
 class PywinautoEhosDriver:
@@ -73,15 +95,16 @@ class PywinautoEhosDriver:
     def connect(self) -> Any:
         if not self.cfg.main_window_title_re:
             raise NotConfiguredError("chưa khai báo tên cửa sổ eHospital (ehospital.main_window_title_re)")
-        Application, _, lookup_errors = self._pywinauto()
+        Application, Desktop, lookup_errors = self._pywinauto()
+        handle = self._pick_main_handle(Desktop)
+        if handle is None:
+            raise DriverError("không thấy cửa sổ eHospital. eHospital đã mở và đăng nhập chưa?")
         try:
-            app = Application(backend="uia").connect(
-                title_re=self.cfg.main_window_title_re, timeout=self.cfg.timeout_seconds, found_index=0
-            )
-            main = app.window(title_re=self.cfg.main_window_title_re, found_index=0)
-            main.wait("exists visible", timeout=self.cfg.timeout_seconds)
+            app = Application(backend="uia").connect(handle=handle, timeout=self.cfg.timeout_seconds)
+            main = app.window(handle=handle)
+            main.wait("exists", timeout=self.cfg.timeout_seconds)
         except lookup_errors as exc:
-            raise DriverError("không thấy cửa sổ eHospital. eHospital đã mở và đăng nhập chưa?") from exc
+            raise DriverError("không kết nối được cửa sổ eHospital") from exc
         try:
             if main.is_minimized():
                 main.restore()
@@ -89,6 +112,32 @@ class PywinautoEhosDriver:
             pass
         self._app, self._main = app, main
         return main
+
+    def _pick_main_handle(self, Desktop) -> int | None:
+        """Có thể có 2 cửa sổ eHospital cùng mở: chọn cái đang hiện, không thu nhỏ, lớn nhất."""
+        deadline = time.monotonic() + self.cfg.timeout_seconds
+        while True:
+            best, best_score = None, None
+            try:
+                wins = Desktop(backend="uia").windows(title_re=self.cfg.main_window_title_re)
+            except Exception:  # noqa: BLE001
+                wins = []
+            for w in wins:
+                try:
+                    rect = w.rectangle()
+                    area = max(0, rect.width()) * max(0, rect.height())
+                    minimized = bool(w.is_minimized())
+                    visible = bool(w.is_visible())
+                except Exception:  # noqa: BLE001
+                    continue
+                score = (visible and not minimized, area)
+                if best_score is None or score > best_score:
+                    best, best_score = w.handle, score
+            if len(wins) > 1:
+                log.debug("Có %d cửa sổ eHospital, chọn handle %s", len(wins), best)
+            if best is not None or time.monotonic() >= deadline:
+                return best
+            time.sleep(0.5)
 
     # ------------------------------------------------------------ tìm control
 
@@ -218,16 +267,56 @@ class PywinautoEhosDriver:
         if dlg is None:
             raise StepError(i, step, "không thấy hộp thoại lưu file")
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        name_box = dlg.child_window(
-            auto_id=step.params.get("filename_auto_id", SAVE_FILENAME_AUTO_ID), control_type="Edit"
-        )
-        name_box.wait("exists enabled", timeout=self._timeout(step, 10))
-        name_box.set_edit_text(str(output_path))
+        self._fill_filename(dlg, step, str(output_path))
         save_btn = dlg.child_window(auto_id=step.params.get("save_auto_id", SAVE_BUTTON_AUTO_ID), control_type="Button")
-        save_btn.wait("exists enabled", timeout=self._timeout(step, 10))
-        save_btn.click_input()
+        if not save_btn.exists(timeout=self._timeout(step, 10)):
+            save_btn = dlg.child_window(title_re=r"(?i)^(&?save|&?lưu)$", control_type="Button", found_index=0)
+        if save_btn.exists(timeout=2):
+            save_btn.wait("enabled", timeout=self._timeout(step, 10))
+            save_btn.click_input()
+        else:
+            log.debug("Không thấy nút Save, bấm Enter")
+            dlg.type_keys("{ENTER}")
         log.debug("Đã bấm Save: %s", output_path)
         return output_path
+
+    def _fill_filename(self, dlg: Any, step: Step, path: str) -> None:
+        """Điền đường dẫn vào ô File name.
+
+        Tùy phiên bản Windows/phần mềm, ô này là Edit, hoặc nằm trong ComboBox / Pane cùng auto_id 1001.
+        Thử lần lượt: Edit có auto_id, control bất kỳ có auto_id rồi tìm Edit bên trong,
+        Edit có nhãn "File name", cuối cùng gõ phím Alt+N rồi gõ đường dẫn.
+        """
+        auto_id = step.params.get("filename_auto_id", SAVE_FILENAME_AUTO_ID)
+        wait_s = self._timeout(step, 10)
+        candidates = [
+            dlg.child_window(auto_id=auto_id, control_type="Edit", found_index=0),
+            dlg.child_window(title_re=r"(?i)file name|tên tệp|tên file", control_type="Edit", found_index=0),
+        ]
+        for spec in candidates:
+            try:
+                if spec.exists(timeout=wait_s if spec is candidates[0] else 1):
+                    spec.wrapper_object().set_edit_text(path)
+                    return
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Ô File name (cách thử) lỗi: %s", exc)
+        try:
+            holder = dlg.child_window(auto_id=auto_id, found_index=0)
+            if holder.exists(timeout=1):
+                wrapper = holder.wrapper_object()
+                edits = wrapper.descendants(control_type="Edit")
+                if edits:
+                    edits[0].set_edit_text(path)
+                    return
+                wrapper.set_focus()
+                wrapper.type_keys("^a{BACKSPACE}" + _escape_keys(path), with_spaces=True)
+                return
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Ô File name dạng Pane lỗi: %s", exc)
+        # Cách cuối: Alt+N đưa con trỏ vào ô File name trong hộp lưu file chuẩn của Windows.
+        dlg.set_focus()
+        dlg.type_keys("%n^a{BACKSPACE}" + _escape_keys(path), with_spaces=True)
+        log.debug("Đã điền File name bằng phím tắt Alt+N")
 
     def _pick_latest_file(self, i: int, step: Step, output_path: Path) -> Path:
         source = Path(step.params["source_dir"]).expanduser()
