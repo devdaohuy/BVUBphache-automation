@@ -33,6 +33,17 @@ jobs:
       - name: Đóng gói .exe
         shell: pwsh
         run: ./scripts/build.ps1
+      - name: Chạy thử file .exe đã đóng gói
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem dist -Directory -Filter "BVUBphache-automation-v*").FullName
+          $p = Start-Process "$dir\BVUBphache-automation.exe" -ArgumentList "--headless" -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 15
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $log = Get-Content "$dir\logs\app-*.log" -Raw -Encoding UTF8
+          Write-Host $log
+          if ($log -notmatch "khởi động" -or $log -notmatch "Auto Export Excel Ehos") { throw "App không chạy được" }
+          Remove-Item -Recurse -Force "$dir\logs", "$dir\data", "$dir\exports" -ErrorAction SilentlyContinue
       - name: Tải file đóng gói lên (Artifacts)
         uses: actions/upload-artifact@v4
         with:
