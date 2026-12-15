@@ -42,7 +42,8 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $log = Get-Content "$dir\logs\app-*.log" -Raw -Encoding UTF8
           Write-Host $log
-          if ($log -notmatch "khởi động" -or $log -notmatch "Auto Export Excel Ehos") { throw "App không chạy được" }
+          # Chỉ kiểm tra app khởi động được; chức năng có chạy hay không còn tùy khung giờ trong lịch.
+          if ($log -notmatch "khởi động" -or $log -notmatch "Bộ chạy khởi động" -or $log -match "Traceback") { throw "App không chạy được" }
           Remove-Item -Recurse -Force "$dir\logs", "$dir\data", "$dir\exports" -ErrorAction SilentlyContinue
       - name: Tải file đóng gói lên (Artifacts)
         uses: actions/upload-artifact@v4
