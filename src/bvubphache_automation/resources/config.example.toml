@@ -15,6 +15,12 @@ log_keep_days = 30
 log_level = "INFO"
 # true = mở app lên thì đứng chờ, phải bấm "Chạy theo lịch" mới chạy.
 start_paused = false
+# Cửa sổ nhỏ nằm trên cùng, báo app đang chạy và bước đang làm (chuột bấm xuyên qua được).
+# Góc màn hình: "top-right" (dưới thanh tab eHospital, chỗ app không bấm), "bottom-right", "top-left",
+# "bottom-left". "off" = không hiện.
+status_window = "top-right"
+# true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong để xem kết quả); false = luôn hiện.
+status_window_only_running = true
 
 
 [ehospital]
@@ -67,6 +73,7 @@ skip_unchanged = true
 #   dismiss    đóng hộp thông báo nếu có (window_title_re, button_title_re). Không có thì bỏ qua.
 # Thêm window_title_re = "..." vào bước click/type để bấm trong một cửa sổ khác cửa sổ chính.
 # Thêm optional = true để bước đó không có cũng không báo lỗi.
+# Thêm note = "..." để ghi tên bước dễ hiểu; tên này hiện trong cửa sổ trạng thái nhỏ và log.
 
 [[ehos_export.targets]]
 key = "yeu_cau"

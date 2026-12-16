@@ -3,7 +3,7 @@
 Ứng dụng tự động hóa phòng pha chế, Khoa Dược, Bệnh viện Ung Bướu.
 Chạy trên **một máy Windows treo 24/7** trong phòng pha chế, đi kèm app web BVUBphache.
 
-Phiên bản hiện tại: **0.1.0** (xem [CHANGELOG.md](CHANGELOG.md)).
+Phiên bản hiện tại: **0.1.2** (xem [CHANGELOG.md](CHANGELOG.md)).
 
 ## Có gì trong 0.1.0
 
@@ -79,6 +79,25 @@ steps = [
 Danh sách loại bước có ghi chú ngay trong `config.toml`. Sửa xong thì tắt app và mở lại.
 Nếu file cấu hình sai, app báo dòng sai và không chạy.
 
+Thêm `note = "..."` vào một bước để đặt tên dễ hiểu (ví dụ `note = "Bấm nút Xuất excel"`).
+Tên này hiện trong cửa sổ trạng thái nhỏ và trong log.
+
+## Cửa sổ trạng thái nhỏ
+
+Từ 0.1.2, khi app đang thao tác eHospital sẽ hiện một cửa sổ nhỏ nằm trên cùng ở góc trên bên phải,
+ngay dưới thanh tab của eHospital (vùng app không bấm vào). Lúc app chờ hoặc tạm dừng thì cửa sổ ẩn đi.
+
+- dòng trên: tên app, đồng hồ chạy từng giây (đứng yên nghĩa là app bị treo);
+- dòng giữa: **ĐANG CHẠY** (chấm xanh dương nhấp nháy); chạy xong hiện **XONG lúc HH:MM:SS - OK** (xanh lá)
+  hoặc **- có lỗi** (đỏ) thêm 15 giây rồi ẩn;
+- 4 dòng dưới: các bước gần nhất, ví dụ `10:05:31 Bước 9/23: Gõ mã báo cáo vào ô Tìm`.
+
+Cửa sổ này không lấy focus, không hiện trên taskbar và cho chuột bấm xuyên qua, nên không cản app bấm eHospital
+(kể cả nút Save của hộp lưu file nằm ở góc dưới phải). Đổi góc hoặc tắt bằng `status_window` trong mục `[app]`
+của `config.toml`: `"top-right"`, `"bottom-right"`, `"top-left"`, `"bottom-left"` hoặc `"off"`.
+Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần chạy tới HH:MM**, **TẠM DỪNG**) thì đặt
+`status_window_only_running = false`.
+
 ## Tự import lên worker (đang làm, bản 0.2.0)
 
 Phần `[worker_import]` trong `config.toml`. Bật `enabled = true`, để `mode = "dry_run"` chạy thử trước:
@@ -86,8 +105,9 @@ app đọc file xuất mới nhất và ghi vào log tên các cột nhận đư
 Chạy thử ổn thì điền `base_url` của worker, chép agent key vào `data/agent_key.txt` (một dòng, không đưa
 lên GitHub) và đổi `mode = "send"`.
 
-Chế độ gửi thật đang bị khóa (`SPEC_VERIFIED = False` trong `worker/ehos_rows.py`) cho tới khi cách đọc
-Excel và khóa chống trùng từng dòng được đối chiếu với trang Nhập liệu Excel của web.
+App đọc file y như trang Nhập liệu Excel (`worker/fe_parser.py`, chép từ `docs/automation-import/reference_parser.py`),
+nên file app gửi và file DS import tay có cùng khóa, worker không tạo trùng. Đặc tả và API ở
+`docs/automation-import/README.md`. Trang web đổi cách đọc thì sửa bản tham chiếu, sinh lại vector, rồi chép lại.
 
 ## Cấu trúc mã nguồn
 

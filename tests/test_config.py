@@ -52,3 +52,21 @@ def test_duplicate_target_keys():
     t = {"key": "a", "name": "A", "file_prefix": "A", "steps": []}
     with pytest.raises(ConfigError):
         parse_config({"ehos_export": {"targets": [t, t]}})
+
+
+def test_step_note_is_label():
+    step = parse_step({"action": "click", "title": "Tìm", "control_type": "Edit", "note": " Bấm ô Tìm "}, "s")
+    assert step.note == "Bấm ô Tìm"
+    assert step.label() == "Bấm ô Tìm"
+    plain = parse_step({"action": "wait", "seconds": 1}, "s")
+    assert plain.label() == plain.describe() == "wait"
+
+
+def test_status_window_default_and_values():
+    assert parse_config({}).app.status_window == "top-right"
+    assert parse_config({}).app.status_window_only_running is True
+    assert parse_config({"app": {"status_window_only_running": False}}).app.status_window_only_running is False
+    assert parse_config({"app": {"status_window": "Top-Right"}}).app.status_window == "top-right"
+    assert parse_config({"app": {"status_window": "off"}}).app.status_window == "off"
+    with pytest.raises(ConfigError):
+        parse_config({"app": {"status_window": "giua"}})

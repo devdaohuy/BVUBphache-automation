@@ -56,11 +56,23 @@ def fmt_dt(dt: datetime | None) -> str:
 
 
 class MainWindow:
-    def __init__(self, runner: JobRunner, memory_log: MemoryLogHandler, paths: AppPaths):
+    def __init__(
+        self,
+        runner: JobRunner,
+        memory_log: MemoryLogHandler,
+        paths: AppPaths,
+        activity_log: MemoryLogHandler | None = None,
+        status_window: str = "off",
+        status_window_only_running: bool = True,
+    ):
         self.runner = runner
         self.memory_log = memory_log
+        self.activity_log = activity_log
         self.paths = paths
         self._last_seq = 0
+        self._status_window_pos = status_window
+        self._status_window_only_running = status_window_only_running
+        self.status_window = None
 
         self.root = tk.Tk()
         self.root.title(f"{APP_NAME} v{__version__}")
@@ -80,7 +92,19 @@ class MainWindow:
         self._build_features()
         self._build_log()
         self._build_statusbar()
+        self._build_status_window()
         self._refresh()
+
+    def _build_status_window(self) -> None:
+        if self._status_window_pos == "off" or self.activity_log is None:
+            return
+        try:
+            from .status_window import StatusWindow
+
+            self.status_window = StatusWindow(self.root, self._status_window_pos, self._status_window_only_running)
+        except Exception:  # noqa: BLE001 - cửa sổ phụ lỗi thì app vẫn chạy
+            log.exception("Không mở được cửa sổ trạng thái nhỏ")
+            self.status_window = None
 
     # ------------------------------------------------------------ bố cục
 
@@ -197,7 +221,19 @@ class MainWindow:
             self._append_log(self.memory_log.since(self._last_seq))
         except Exception:  # noqa: BLE001 - không để lỗi hiển thị làm treo app
             log.exception("Lỗi cập nhật màn hình")
+        self._refresh_status_window()
         self.root.after(REFRESH_MS, self._refresh)
+
+    def _refresh_status_window(self) -> None:
+        if self.status_window is None or self.activity_log is None:
+            return
+        try:
+            views = list(getattr(self, "_views", {}).values())
+            self.status_window.refresh(views, self.runner.paused, self.activity_log.since(0))
+        except Exception:  # noqa: BLE001 - lỗi cửa sổ phụ: tắt nó đi, không làm phiền màn hình chính
+            log.exception("Lỗi cửa sổ trạng thái nhỏ, đã tắt cửa sổ này")
+            self.status_window.destroy()
+            self.status_window = None
 
     def _refresh_state(self) -> None:
         if self.runner.paused:

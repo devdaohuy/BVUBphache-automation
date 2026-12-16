@@ -41,6 +41,7 @@ class Step:
     params: dict[str, Any]
     optional: bool = False
     timeout: float | None = None
+    note: str = ""
 
     @property
     def criteria(self) -> dict[str, Any]:
@@ -49,6 +50,10 @@ class Step:
     def describe(self) -> str:
         crit = ", ".join(f"{k}={v!r}" for k, v in self.criteria.items())
         return f"{self.action}({crit})" if crit else self.action
+
+    def label(self) -> str:
+        """Tên bước dễ đọc cho người dùng: ghi chú (note) nếu có, không thì mô tả kỹ thuật."""
+        return self.note or self.describe()
 
 
 @dataclass(frozen=True)
@@ -75,6 +80,13 @@ class AppSection:
     log_keep_days: int = 30
     log_level: str = "INFO"
     start_paused: bool = False
+    # Cửa sổ nhỏ luôn nằm trên cùng, báo app đang chạy và bước đang làm. "off" = không hiện.
+    status_window: str = "top-right"
+    # true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong); false = luôn hiện.
+    status_window_only_running: bool = True
+
+
+STATUS_WINDOW_POSITIONS = ("top-right", "bottom-right", "top-left", "bottom-left", "off")
 
 
 @dataclass(frozen=True)
@@ -198,7 +210,15 @@ def parse_step(raw: Any, where: str) -> Step:
     timeout = raw.get("timeout")
     if timeout is not None:
         timeout = float(_type_check(timeout, (int, float), f"{where}.timeout"))
-    return Step(action=action, params=params, optional=optional, timeout=timeout)
+    note = _type_check(raw.get("note", ""), str, f"{where}.note").strip()
+    return Step(action=action, params=params, optional=optional, timeout=timeout, note=note)
+
+
+def _parse_status_window(value: str) -> str:
+    value = value.strip().lower()
+    if value not in STATUS_WINDOW_POSITIONS:
+        raise ConfigError("app.status_window: dùng " + ", ".join(f'"{p}"' for p in STATUS_WINDOW_POSITIONS))
+    return value
 
 
 def _parse_target(raw: Any, index: int) -> ExportTarget:
@@ -280,6 +300,8 @@ def parse_config(data: dict, source_path: Path | None = None) -> Config:
         log_keep_days=_get(app_raw, "log_keep_days", 30, int, "app"),
         log_level=level,
         start_paused=_get(app_raw, "start_paused", False, bool, "app"),
+        status_window=_parse_status_window(_get(app_raw, "status_window", "top-right", str, "app")),
+        status_window_only_running=_get(app_raw, "status_window_only_running", True, bool, "app"),
     )
 
     title_re = _get(ehos_raw, "main_window_title_re", "", str, "ehospital")

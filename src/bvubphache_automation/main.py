@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = AppPaths.build(config_file.parent, config_file, cfg.app.log_dir, cfg.app.export_dir)
     paths.ensure()
-    memory_log = setup_logging(paths.log_dir, cfg.app.log_level, cfg.app.log_keep_days)
+    log_handles = setup_logging(paths.log_dir, cfg.app.log_level, cfg.app.log_keep_days)
 
     lock = InstanceLock(paths.data_dir / "app.lock")
     try:
@@ -83,7 +83,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             from .ui.main_window import MainWindow
 
-            MainWindow(runner, memory_log, paths).run()
+            MainWindow(
+                runner,
+                log_handles.memory,
+                paths,
+                activity_log=log_handles.activity,
+                status_window=cfg.app.status_window,
+                status_window_only_running=cfg.app.status_window_only_running,
+            ).run()
     except KeyboardInterrupt:
         pass
     finally:

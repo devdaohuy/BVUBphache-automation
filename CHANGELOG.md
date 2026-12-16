@@ -8,9 +8,21 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 - Chức năng 2 "Tự import lên worker": sau mỗi lần xuất, đọc file Yêu cầu pha / Đã pha mới nhất và gửi lên
   worker BVUBphache bằng agent key. Worker tự bỏ dòng đã có. Ghi lịch sử vào `data/import-history.jsonl`
   (chỉ tên file, số dòng, mã đơn mới), file đã gửi chuyển vào `exports/da-gui/<ngày>/`.
-- Hai chế độ: `dry_run` (chạy thử, chỉ đọc file và ghi log) và `send` (gửi thật). Đang khóa ở chạy thử cho tới
-  khi cách đọc Excel được đối chiếu với trang web, để khóa chống trùng giống hệt lúc DS import tay.
+- Đọc file y như trang Nhập liệu Excel (bộ đọc tham chiếu, khớp vector của trang web): tên thuốc, khóa từng dòng,
+  khóa cả file, lô gom theo đơn. App gửi và DS import tay cùng một file thì worker nhận ra, không tạo trùng.
+- Hai chế độ: `dry_run` (chạy thử, chỉ đọc file và ghi log) và `send` (gửi thật). Mặc định tắt và chạy thử.
 - Cần thêm thư viện `openpyxl`.
+
+## [0.1.2] - 2026-12-16
+
+### Thêm
+- Cửa sổ trạng thái nhỏ nằm trên cùng, mặc định ở góc trên phải dưới thanh tab eHospital (chỗ app không bấm).
+  Mặc định chỉ hiện khi app đang thao tác: đang chạy gì, 4 dòng bước gần nhất, đồng hồ từng giây; chạy xong
+  hiện "XONG lúc ... - OK / có lỗi" thêm 15 giây rồi ẩn. Chuột bấm xuyên qua được, không lấy focus.
+  Cấu hình `status_window` (góc hoặc "off") và `status_window_only_running` trong `[app]`.
+- Khi tự đóng hộp thoại kẹt, log ghi rõ tiêu đề và nội dung hộp đó.
+- Bước có thể ghi `note = "..."` để đặt tên dễ hiểu, hiện trong cửa sổ trạng thái và log
+  (log ghi dạng `Bước 3/18: ...`). Log ghi thêm đang xuất báo cáo nào, lần thứ mấy.
 
 ## [0.1.1] - 2026-12-16
 
