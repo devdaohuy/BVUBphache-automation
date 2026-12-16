@@ -135,11 +135,31 @@ class WorkerImportSection:
 
 
 @dataclass(frozen=True)
+class LabelPrinterSection:
+    # Bật in nhãn tự động khi có đơn mới (chưa làm: giai đoạn 4). In thử chạy được dù đang tắt.
+    enabled: bool = False
+    # Tên máy in đúng như trong Windows (Settings > Printers). Trống = chưa cấu hình.
+    printer_name: str = ""
+    # Tên khổ giấy trong driver máy in, ví dụ "LabelPhaChe". Trống = dùng khổ mặc định của driver.
+    paper_name: str = ""
+    width_mm: float = 77.5
+    height_mm: float = 100.1
+    # Lề trong nhãn, nội dung nằm trong khung cách mép số mm này.
+    margin_mm: float = 2.0
+    # Dịch cả nhãn sang phải / xuống dưới (mm, âm = sang trái / lên trên) nếu in ra bị lệch.
+    offset_x_mm: float = 0.0
+    offset_y_mm: float = 0.0
+    font_name: str = "Arial"
+    copies: int = 1
+
+
+@dataclass(frozen=True)
 class Config:
     app: AppSection
     ehospital: EhospitalSection
     ehos_export: EhosExportSection
     worker_import: WorkerImportSection = field(default_factory=WorkerImportSection)
+    label_printer: LabelPrinterSection = field(default_factory=LabelPrinterSection)
     source_path: Path | None = None
 
 
@@ -286,6 +306,39 @@ def _parse_worker_import(raw: dict) -> WorkerImportSection:
     )
 
 
+def _num_in_range(raw: dict, key: str, default: float, lo: float, hi: float, where: str) -> float:
+    value = float(_get(raw, key, default, (int, float), where))
+    if not lo <= value <= hi:
+        raise ConfigError(f"{where}.{key}: phải từ {lo:g} đến {hi:g}")
+    return value
+
+
+def _parse_label_printer(raw: dict) -> LabelPrinterSection:
+    where = "label_printer"
+    d = LabelPrinterSection()
+    width = _num_in_range(raw, "width_mm", d.width_mm, 20, 200, where)
+    height = _num_in_range(raw, "height_mm", d.height_mm, 20, 300, where)
+    margin = _num_in_range(raw, "margin_mm", d.margin_mm, 0, 15, where)
+    if 2 * margin >= min(width, height) - 10:
+        raise ConfigError(f"{where}.margin_mm: lề quá lớn so với khổ nhãn")
+    copies = _get(raw, "copies", d.copies, int, where)
+    if not 1 <= copies <= 5:
+        raise ConfigError(f"{where}.copies: từ 1 đến 5")
+    font = _get(raw, "font_name", d.font_name, str, where).strip() or d.font_name
+    return LabelPrinterSection(
+        enabled=_get(raw, "enabled", d.enabled, bool, where),
+        printer_name=_get(raw, "printer_name", "", str, where).strip(),
+        paper_name=_get(raw, "paper_name", "", str, where).strip(),
+        width_mm=width,
+        height_mm=height,
+        margin_mm=margin,
+        offset_x_mm=_num_in_range(raw, "offset_x_mm", 0, -10, 10, where),
+        offset_y_mm=_num_in_range(raw, "offset_y_mm", 0, -10, 10, where),
+        font_name=font,
+        copies=copies,
+    )
+
+
 def parse_config(data: dict, source_path: Path | None = None) -> Config:
     app_raw = _get(data, "app", {}, dict, "config")
     ehos_raw = _get(data, "ehospital", {}, dict, "config")
@@ -342,8 +395,14 @@ def parse_config(data: dict, source_path: Path | None = None) -> Config:
         targets=targets,
     )
     worker_import = _parse_worker_import(_get(data, "worker_import", {}, dict, "config"))
+    label_printer = _parse_label_printer(_get(data, "label_printer", {}, dict, "config"))
     return Config(
-        app=app, ehospital=ehospital, ehos_export=ehos_export, worker_import=worker_import, source_path=source_path
+        app=app,
+        ehospital=ehospital,
+        ehos_export=ehos_export,
+        worker_import=worker_import,
+        label_printer=label_printer,
+        source_path=source_path,
     )
 
 

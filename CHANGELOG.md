@@ -4,6 +4,13 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Thêm
+- Cấu hình máy in nhãn `[label_printer]`: tên máy in, tên khổ giấy trong driver, kích thước nhãn, lề, dịch lệch,
+  phông chữ, số bản. Máy Q9BH1 dùng "SATO WS408 SZPL", khổ "LabelPhaChe" 77.5 x 100.1 mm, 203 dpi.
+- In qua driver Windows (GDI, pywin32 có sẵn theo pywinauto), chọn khổ giấy theo tên, chữ tiếng Việt có dấu.
+- Lệnh `--list-printers` (liệt kê máy in và khổ giấy) và `--print-test-label` (in một nhãn mẫu có khung và
+  vạch thước 10 mm để đo, không có dữ liệu bệnh nhân), `--printer "Tên"` để thử máy khác.
+
 ## [0.2.1] - 2026-12-16
 
 ### Thêm

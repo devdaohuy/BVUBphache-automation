@@ -40,6 +40,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=APP_NAME, description="Tự động hóa phòng pha chế")
     parser.add_argument("--config", type=Path, help="đường dẫn config.toml (mặc định cạnh file .exe)")
     parser.add_argument("--headless", action="store_true", help="chạy không có màn hình (để thử)")
+    parser.add_argument("--list-printers", action="store_true", help="liệt kê máy in và khổ giấy rồi thoát")
+    parser.add_argument(
+        "--print-test-label", action="store_true", help="in một nhãn mẫu theo [label_printer] rồi thoát"
+    )
+    parser.add_argument("--printer", default="", help="tên máy in dùng cho --print-test-label (thay cấu hình)")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
 
@@ -60,6 +65,15 @@ def main(argv: list[str] | None = None) -> int:
     paths = AppPaths.build(config_file.parent, config_file, cfg.app.log_dir, cfg.app.export_dir)
     paths.ensure()
     log_handles = setup_logging(paths.log_dir, cfg.app.log_level, cfg.app.log_keep_days)
+
+    # Lệnh máy in nhãn: chạy xong thì thoát, không mở app, không cần khóa một phiên.
+    if args.list_printers or args.print_test_label:
+        from .printing.commands import list_printers_cmd, print_test_label_cmd
+
+        code = list_printers_cmd() if args.list_printers else 0
+        if args.print_test_label and code == 0:
+            code = print_test_label_cmd(cfg.label_printer, args.printer)
+        return code
 
     lock = InstanceLock(paths.data_dir / "app.lock")
     try:

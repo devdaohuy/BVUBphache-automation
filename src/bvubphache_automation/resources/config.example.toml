@@ -124,3 +124,30 @@ max_failures_before_alert = 2
 [worker_import.formats]
 yeu_cau = "YEU_CAU_PHA"
 da_pha = "DA_PHA"
+
+
+# ---------------------------------------------------------------------------
+# Máy in nhãn pha chế (cắm USB vào máy treo). App in qua driver Windows của máy in.
+# In thử một nhãn mẫu (không có dữ liệu bệnh nhân):
+#   BVUBphache-automation.exe --print-test-label
+# Xem tên máy in và khổ giấy đang có:
+#   BVUBphache-automation.exe --list-printers
+[label_printer]
+# Bật in nhãn tự động khi có đơn mới (chưa làm). In thử chạy được dù đang để false.
+enabled = false
+# Tên máy in đúng như trong Windows. Máy Q9BH1: "SATO WS408 SZPL".
+printer_name = ""
+# Tên khổ giấy trong driver. Máy Q9BH1: "LabelPhaChe" (77.5 x 100.1 mm). Trống = khổ mặc định của driver.
+paper_name = ""
+# Kích thước nhãn (mm), phải khớp khổ giấy ở trên.
+width_mm = 77.5
+height_mm = 100.1
+# Nội dung nằm trong khung cách mép nhãn bao nhiêu mm.
+margin_mm = 2
+# In ra bị lệch thì chỉnh: dương = dịch sang phải / xuống dưới, âm = sang trái / lên trên (mm).
+offset_x_mm = 0
+offset_y_mm = 0
+# Phông chữ có dấu tiếng Việt.
+font_name = "Arial"
+# Số bản in mỗi nhãn.
+copies = 1
