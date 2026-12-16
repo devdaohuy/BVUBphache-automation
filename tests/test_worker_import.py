@@ -315,3 +315,66 @@ def test_read_agent_key_tolerates_copied_line(tmp_path, monkeypatch):
     assert read_agent_key(f) == "ABC123=="
     f.write_text("", encoding="utf-8")
     assert read_agent_key(f) == ""
+
+
+def _events(tmp_path):
+    f = tmp_path / "data" / "worker-upload-log.jsonl"
+    return [json.loads(line) for line in f.read_text("utf-8").splitlines()] if f.exists() else []
+
+
+def test_upload_events_logged_without_key_or_patient_data(tmp_path, caplog):
+    client = FakeClient(statuses=("running", "done"))
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    with caplog.at_level("DEBUG"):
+        assert feat.run().ok
+    events = _events(tmp_path)
+    assert [e["su_kien"] for e in events] == ["doc_file", "gui", "worker_nhan", "xong", "ket_qua_luot"]
+    assert all(e.get("target") == "yeu_cau" for e in events[:4])
+    assert events[0]["dong"] == 66 and events[0]["dong_tieu_de"] == 12
+    assert events[1]["lo"] >= 1
+    assert events[2]["job_id"] == "job1"
+    done = events[3]
+    assert done["ket_qua"] == {"total": 3, "created": 2, "updated": 0, "unchanged": 1, "error": 0}
+    assert done["don_moi"] == 1
+    everything = json.dumps(events, ensure_ascii=False) + caplog.text
+    assert "k" * 40 not in everything
+    assert "Bệnh Nhân" not in everything and "1000000001" not in everything
+    # Lượt sau không có file mới: không ghi thêm sự kiện.
+    feat.run()
+    assert len(_events(tmp_path)) == 5
+
+
+def test_upload_error_event(tmp_path):
+    class Broken(FakeClient):
+        last_call = {"method": "POST", "path": "/integrations/automation/import-jobs", "seconds": 0.3}
+
+        def create_import_job(self, payload):
+            raise WorkerError("worker báo lỗi 503: import đang tắt", 503)
+
+    feat, exports = make(tmp_path, Broken(), formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert not feat.run().ok
+    err = [e for e in _events(tmp_path) if e["su_kien"] == "loi_goi_worker"][0]
+    assert err["muc"] == "loi" and err["http"] == 503 and "import đang tắt" in err["ly_do"]
+    assert err["file"] == "YeuCau_20261216_090000.xlsx"
+
+
+def test_not_configured_event(tmp_path, monkeypatch):
+    monkeypatch.delenv("BVUB_AGENT_KEY", raising=False)
+    feat, exports = make(tmp_path, FakeClient())
+    (tmp_path / "data" / "agent_key.txt").unlink()
+    feat.run()
+    assert _events(tmp_path)[0]["su_kien"] == "chua_cau_hinh"
+
+
+def test_client_logs_call_without_key(caplog):
+    transport = FakeTransport([(202, {"ok": True, "job": {"id": "j1"}}), (500, {"error": "hỏng"})])
+    client = WorkerClient("https://w.example.dev", "k" * 40, transport=transport)
+    with caplog.at_level("INFO"):
+        client.create_import_job({"meta": {}})
+        assert client.last_call["status"] == 202 and client.last_call["sent_bytes"] > 0
+        with pytest.raises(WorkerError):
+            client.get_import_job("j1")
+    assert "-> 202" in caplog.text and "-> 500" in caplog.text and "hỏng" in caplog.text
+    assert "k" * 40 not in caplog.text and "k" * 40 not in repr(client)

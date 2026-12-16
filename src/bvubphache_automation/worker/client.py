@@ -6,10 +6,12 @@ Chỉ dùng thư viện chuẩn (urllib) để file .exe gọn. Agent key không
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +21,8 @@ from .. import APP_NAME, __version__
 Transport = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]]
 
 IMPORT_JOBS_PATH = "/integrations/automation/import-jobs"
+
+log = logging.getLogger(__name__)
 
 
 class WorkerError(Exception):
@@ -73,9 +77,10 @@ def _clean_key(text: str) -> str:
 @dataclass
 class WorkerClient:
     base_url: str
-    agent_key: str
+    agent_key: str = field(repr=False)
     timeout: float = 30
     transport: Transport = urllib_transport
+    last_call: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def _url(self, path: str) -> str:
         return self.base_url.rstrip("/") + path
@@ -90,18 +95,44 @@ class WorkerClient:
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        status, raw = self.transport(method, self._url(path), headers, body, self.timeout)
+        # Ghi lại lần gọi gần nhất (không có key, không có dữ liệu bệnh nhân) để log và báo Telegram.
+        info: dict[str, Any] = {"method": method, "path": path, "sent_bytes": len(body or b"")}
+        self.last_call = info
+        started = time.monotonic()
+        try:
+            status, raw = self.transport(method, self._url(path), headers, body, self.timeout)
+        except WorkerError as exc:
+            info.update(status=exc.status, seconds=round(time.monotonic() - started, 2), error=str(exc))
+            log.warning("worker %s %s: %s (sau %.1f giây)", method, path, exc, info["seconds"])
+            raise
+        info.update(status=status, seconds=round(time.monotonic() - started, 2), received_bytes=len(raw or b""))
         try:
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, ValueError):
             data = {}
+        error_msg = ""
         if status == 401:
-            raise WorkerError("worker từ chối agent key (kiểm tra file agent key)", status)
-        if status >= 400 or (isinstance(data, dict) and data.get("ok") is False):
+            error_msg = "worker từ chối agent key (kiểm tra file agent key)"
+        elif status >= 400 or (isinstance(data, dict) and data.get("ok") is False):
             error = data.get("error") if isinstance(data, dict) else None
-            raise WorkerError(f"worker báo lỗi {status}: {error or 'không rõ'}", status)
-        if not isinstance(data, dict):
-            raise WorkerError(f"worker trả về dữ liệu lạ (mã {status})", status)
+            error_msg = f"worker báo lỗi {status}: {_short(error) or 'không rõ'}"
+        elif not isinstance(data, dict):
+            error_msg = f"worker trả về dữ liệu lạ (mã {status})"
+        level = logging.WARNING if error_msg else logging.INFO
+        log.log(
+            level,
+            "worker %s %s -> %s trong %.2f giây (gửi %s, nhận %s)%s",
+            method,
+            path,
+            status,
+            info["seconds"],
+            _size(info["sent_bytes"]),
+            _size(info["received_bytes"]),
+            f": {error_msg}" if error_msg else "",
+        )
+        if error_msg:
+            info["error"] = error_msg
+            raise WorkerError(error_msg, status)
         return data
 
     def create_import_job(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -111,3 +142,12 @@ class WorkerClient:
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""
         return self._call("GET", f"{IMPORT_JOBS_PATH}/{job_id}")
+
+
+def _size(n: int) -> str:
+    return f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB"
+
+
+def _short(value: Any, limit: int = 300) -> str:
+    text = "" if value is None else str(value)
+    return text if len(text) <= limit else text[:limit] + "…"

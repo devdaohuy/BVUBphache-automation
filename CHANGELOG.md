@@ -4,6 +4,13 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Thêm
+- Log chi tiết phần gửi lên worker, chuẩn bị cho báo Telegram: mỗi lần gọi worker ghi mã HTTP, thời gian,
+  dung lượng gửi/nhận; mỗi file ghi các bước đọc file, gửi, worker nhận, trạng thái job, xong / lỗi / còn xử lý,
+  kèm số đếm kết quả của worker và số đơn mới. Mỗi sự kiện có mức `info`, `canh_bao` hoặc `loi`, ghi vừa vào log
+  ngày vừa vào `data/worker-upload-log.jsonl` (một dòng JSON, tự xoay vòng khi quá 5 MB).
+  Không ghi agent key, tên bệnh nhân hay mã đơn; lượt rảnh (không có file mới) không ghi gì.
+
 ## [0.2.0] - 2026-12-16
 
 ### Thêm

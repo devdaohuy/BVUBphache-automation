@@ -98,7 +98,7 @@ của `config.toml`: `"top-right"`, `"bottom-right"`, `"top-left"`, `"bottom-lef
 Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần chạy tới HH:MM**, **TẠM DỪNG**) thì đặt
 `status_window_only_running = false`.
 
-## Tự import lên worker (đang làm, bản 0.2.0)
+## Tự import lên worker (từ bản 0.2.0)
 
 Phần `[worker_import]` trong `config.toml`. Bật `enabled = true`, để `mode = "dry_run"` chạy thử trước:
 app đọc file xuất mới nhất và ghi vào log tên các cột nhận được, số dòng, không gửi gì.
@@ -108,6 +108,11 @@ lên GitHub) và đổi `mode = "send"`.
 App đọc file y như trang Nhập liệu Excel (`worker/fe_parser.py`, chép từ `docs/automation-import/reference_parser.py`),
 nên file app gửi và file DS import tay có cùng khóa, worker không tạo trùng. Đặc tả và API ở
 `docs/automation-import/README.md`. Trang web đổi cách đọc thì sửa bản tham chiếu, sinh lại vector, rồi chép lại.
+
+Nhật ký gửi: `data/import-history.jsonl` (mỗi file một dòng: kết quả, mã đơn mới) và
+`data/worker-upload-log.jsonl` (từng bước: `doc_file`, `gui`, `worker_nhan`, `xong`, `trung_file`, `con_xu_ly`,
+`worker_bao_loi`, `loi_goi_worker`, `loi_doc_file`, `chua_cau_hinh`, `ket_qua_luot`; trường `muc` là
+`info` / `canh_bao` / `loi`, dùng để chọn việc báo Telegram). Không có agent key hay thông tin bệnh nhân.
 
 ## Cấu trúc mã nguồn
 
