@@ -237,9 +237,11 @@ def row_key(fmt: str, row: dict[str, Any]) -> str | None:
     Đã biết từ dữ liệu worker (16/12):
     - YEU_CAU_PHA|MaDon|TÊN THUỐC|liều|ĐƠN VỊ|ngày y lệnh
     - DA_PHA|MaDon|TÊN THUỐC|số lượng xuất|ĐƠN VỊ|ngày pha|số lô
-    - TÊN THUỐC là tên trong danh mục thuốc của web (tra theo mã dược), viết hoa. File 1902 ghi
-      "Hoạt chất (Tên thuốc)", nên lấy thẳng cột Tên thuốc sẽ KHÔNG khớp. Chưa biết trang web tra
-      danh mục hay tách chuỗi, nên chưa bật gửi thật.
+    - TÊN THUỐC là cột Tên thuốc đã bỏ phần hoạt chất trong/ngoài ngoặc rồi viết hoa, ví dụ
+      "X 20mg/2ml (Hoạt chất)" -> "X 20MG/2ML", "Hoạt chất (X 80mg/4ml)" -> "X 80MG/4ML", nhưng dịch
+      truyền như "Natri clorid (Sodium Chloride ...)" giữ nguyên cả chuỗi. Quy tắc chính xác nằm ở
+      trang web (và đã đổi theo thời gian), nên lấy thẳng cột Tên thuốc sẽ KHÔNG khớp và chưa bật gửi thật.
+      Hướng làm: worker tự tính rowKey cho dòng app gửi lên.
     """
     day_field = "NgayPha" if fmt == "DA_PHA" else "NgayYLenh"
     ngay = iso_day(row.get(day_field)) or ""

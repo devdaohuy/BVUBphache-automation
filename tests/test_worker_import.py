@@ -347,3 +347,38 @@ def test_newest_export_ignores_subfolders(tmp_path):
     (exports / "da-gui").mkdir()
     write_export(exports / "da-gui" / "YeuCau_20261216_100000.xlsx")
     assert newest_export(exports, feat.export_cfg.targets[0]) is None
+
+
+# Cấu trúc giống báo cáo PHA00B01903 (Yêu cầu pha): ngày pha, số lô, hạn dùng để trống; số lượng có số lẻ.
+HEADER_1903 = [
+    None, "STT", "Ngày y lệnh", None, None, None, "Ngày pha thuốc", "Mã đơn thuốc", "Bác sĩ kê đơn", "Khoa", None, None,
+    "Tên bệnh nhân", None, "Mã bệnh nhân", "Năm sinh", "Giới tính", "Đối tương BHYT", None, "Mã dược", None,
+    "Tên thuốc", "Tên hoạt chất - hàm lượng", "Đơn vị tính", "Số lô", None, "Hạn dùng", None, None, "Số lượng",
+]
+
+
+def fake_1903_row(stt, ma_don, so_luong):
+    return [
+        None, stt, "2026-12-07 12:00:00", None, None, None, None, ma_don, "Bac Si Gia", "KHOA GIA", None, None,
+        "BENH NHAN GIA", None, "990000002", "1968", "NỮ", "Bảo hiểm giả", None, "99.00002", None,
+        "Thuoc Gia 20mg/2ml (Hoat chat gia)", "Hoat chat gia - 10mg/ml", "Lọ", None, None, None, None, None, so_luong,
+    ]
+
+
+def test_parse_1903_layout(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for _ in range(8):
+        ws.append([])
+    ws.append(HEADER_1903)
+    ws.append(fake_1903_row(1, "9900000003", 2))
+    ws.append(fake_1903_row(2, "9900000003", 1.1000000000000001))
+    wb.save(tmp_path / "YeuCau_1.xlsx")
+    parsed = ehos_rows.parse_export(tmp_path / "YeuCau_1.xlsx", "YEU_CAU_PHA")
+    assert parsed.header_row == 9
+    assert parsed.missing_required == []
+    assert parsed.columns["LieuDung"] == "Số lượng"
+    assert len(parsed.rows) == 2
+    assert parsed.rows[1]["SoLo"] is None
+    # Số lẻ in giống JavaScript: 1.1000000000000001 -> "1.1"; Yêu cầu pha dùng ngày y lệnh.
+    assert parsed.rows[1]["rowKey"].endswith("|1.1|LỌ|2026-12-07")
