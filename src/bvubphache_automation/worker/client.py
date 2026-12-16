@@ -48,9 +48,25 @@ def read_agent_key(key_file: Path | None, env_var: str = "BVUB_AGENT_KEY") -> st
         return value
     if key_file is not None:
         try:
-            return key_file.read_text(encoding="utf-8").strip()
+            text = key_file.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             return ""
+        return _clean_key(text)
+    return ""
+
+
+def _clean_key(text: str) -> str:
+    """Lấy key từ nội dung file: dòng đầu có chữ, bỏ "TÊN=" và dấu nháy nếu lỡ chép cả dòng .dev.vars."""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, rest = line.partition("=")
+        if sep and name.strip() in ("EHOSPITAL_AGENT_KEY", "BVUB_AGENT_KEY"):
+            line = rest.strip()
+        if len(line) >= 2 and line[0] == line[-1] and line[0] in "\"'":
+            line = line[1:-1].strip()
+        return line
     return ""
 
 

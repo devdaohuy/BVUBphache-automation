@@ -301,3 +301,17 @@ def test_newest_export_ignores_subfolders(tmp_path):
     write_export(exports / "da-gui" / "YeuCau_20261216_100000.xlsx")
     assert newest_export(exports, feat.export_cfg.targets[0]) is None
 
+
+
+def test_read_agent_key_tolerates_copied_line(tmp_path, monkeypatch):
+    from bvubphache_automation.worker.client import read_agent_key
+
+    monkeypatch.delenv("BVUB_AGENT_KEY", raising=False)
+    f = tmp_path / "agent_key.txt"
+    for content in ("abc123\n", "﻿abc123\r\n", 'EHOSPITAL_AGENT_KEY="abc123"\n', "  'abc123'  ", "\n# key\nabc123\n"):
+        f.write_text(content, encoding="utf-8")
+        assert read_agent_key(f) == "abc123"
+    f.write_text("ABC123==\n", encoding="utf-8")
+    assert read_agent_key(f) == "ABC123=="
+    f.write_text("", encoding="utf-8")
+    assert read_agent_key(f) == ""
