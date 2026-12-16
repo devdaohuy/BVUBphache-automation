@@ -197,7 +197,7 @@ class PywinautoEhosDriver:
         self.connect()
         produced: Path | None = None
         for i, step in enumerate(steps, start=1):
-            log.debug("Bước %d: %s", i, step.describe())
+            log.debug("Bước %d/%d: %s", i, len(steps), step.label())
             try:
                 result = self._run_step(i, step, output_path)
             except StepError as exc:

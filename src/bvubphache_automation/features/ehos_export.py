@@ -93,6 +93,7 @@ class AutoExportExcelEhos(Feature):
         last_error = ""
         for attempt in range(1, attempts + 1):
             output = make_export_path(self.export_dir, target.file_prefix, target.file_ext, self._now())
+            log.debug("Đang xuất %s (lần %d/%d)", target.name, attempt, attempts)
             try:
                 produced = driver.run_steps(target.steps, output) or output
             except NotConfiguredError as exc:

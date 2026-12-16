@@ -2,6 +2,15 @@
 
 Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [0.1.2] - 2026-12-16
+
+### Thêm
+- Cửa sổ trạng thái nhỏ luôn nằm trên cùng (mặc định góc dưới phải): app đang chạy / đang chờ tới mấy giờ /
+  tạm dừng / lần trước lỗi, đồng hồ từng giây, 4 dòng bước gần nhất. Chuột bấm xuyên qua được, không lấy focus.
+  Tắt hoặc đổi góc bằng `status_window` trong `[app]`.
+- Bước có thể ghi `note = "..."` để đặt tên dễ hiểu, hiện trong cửa sổ trạng thái và log
+  (log ghi dạng `Bước 3/18: ...`). Log ghi thêm đang xuất báo cáo nào, lần thứ mấy.
+
 ## [0.1.1] - 2026-12-16
 
 ### Sửa

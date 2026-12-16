@@ -96,7 +96,28 @@ def cleanup_old_logs(log_dir: Path, keep_days: int, today: date | None = None) -
     return removed
 
 
-def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> MemoryLogHandler:
+APP_LOGGER = "bvubphache_automation"
+
+
+def make_activity_handler(capacity: int = 200) -> MemoryLogHandler:
+    """Giữ các dòng tiến độ của app (kể cả DEBUG như "Bước 3/18: ...") cho cửa sổ trạng thái nhỏ.
+
+    Không phụ thuộc log_level của file log: người dùng luôn thấy app đang làm bước nào.
+    """
+    handler = MemoryLogHandler(capacity)
+    handler.setLevel(logging.DEBUG)
+    handler.addFilter(lambda record: record.name.startswith(APP_LOGGER))
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    return handler
+
+
+@dataclass(frozen=True)
+class LogHandles:
+    memory: MemoryLogHandler  # nhật ký cho màn hình điều khiển (theo log_level)
+    activity: MemoryLogHandler  # tiến độ cho cửa sổ trạng thái nhỏ (luôn có DEBUG)
+
+
+def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> LogHandles:
     formatter = logging.Formatter(LOG_FORMAT, DATE_FORMAT)
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
@@ -113,9 +134,12 @@ def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> Me
     memory.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%H:%M:%S"))
     root.addHandler(memory)
 
+    activity = make_activity_handler()
+    root.addHandler(activity)
+
     # Bớt log rác của thư viện bấm giao diện.
     for noisy in ("comtypes", "pywinauto"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     cleanup_old_logs(log_dir, keep_days)
-    return memory
+    return LogHandles(memory=memory, activity=activity)
