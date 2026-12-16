@@ -1,7 +1,9 @@
 """Kiểm tra phần tự import lên worker. Chỉ dùng dữ liệu giả, không có dữ liệu bệnh nhân thật."""
 
 import json
+import shutil
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -12,123 +14,74 @@ from bvubphache_automation.features.worker_import import WorkerImport, newest_ex
 from bvubphache_automation.worker import ehos_rows  # noqa: E402
 from bvubphache_automation.worker.client import WorkerClient, WorkerError, read_agent_key  # noqa: E402
 
-HEADER = ["STT", "Mã đơn", "Mã BN", "Họ tên", "Khoa", "Ngày y lệnh", "Tên thuốc", "Liều dùng", "Đơn vị", "Số lô"]
-FAKE_ROWS = [
-    [1, "1000000001", "BN0001", "Nguyen Van Gia", "Khoa A", "16/12/2026", "Thuoc Gia A 10mg", 1, "Chai", "LOT0001"],
-    [2, "1000000001", "BN0001", "Nguyen Van Gia", "Khoa A", "16/12/2026", "Thuốc Giả  B", 0.5, "Lọ", "LOT0002"],
-    [3, "1000000002", "BN0002", "Tran Thi Mau", "Khoa B", "16/12/2026", "Thuoc Gia C", "2", "Ống", "LOT0003"],
-    [4, None, "BN0003", "Thieu Ma Don", "Khoa B", "16/12/2026", "Thuoc Gia D", 1, "Ống", "LOT0004"],
-]
+VECTORS = Path(__file__).resolve().parents[1] / "docs" / "automation-import" / "vectors"
+YEU_CAU = VECTORS / "yeu-cau-pha.xlsx"
+DA_PHA = VECTORS / "da-pha.xlsx"
 
 
-def write_export(path, rows=FAKE_ROWS, title_rows=2):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    for i in range(title_rows):
-        ws.append([f"Tiêu đề báo cáo giả {i}"])
-    ws.append(HEADER)
-    for r in rows:
-        ws.append(r)
-    wb.save(path)
+def write_export(path, source=YEU_CAU):
+    """Chép file giả (vector) thành một file xuất trong thư mục exports."""
+    shutil.copyfile(source, path)
     return path
 
 
-# ---------------------------------------------------------------- đọc Excel
+def vector(slug):
+    return json.loads((VECTORS / f"{slug}.json").read_text(encoding="utf-8"))
 
 
-def test_parse_export_maps_columns_and_skips_incomplete(tmp_path):
-    parsed = ehos_rows.parse_export(write_export(tmp_path / "YeuCau_1.xlsx"), "YEU_CAU_PHA")
-    assert parsed.header_row == 3
-    assert len(parsed.rows) == 3
-    assert parsed.skipped_rows == 1
-    assert parsed.missing_required == []
-    first = parsed.rows[0]
-    assert first["MaDon"] == "1000000001"
-    assert first["LieuDung"] == 1
-    assert first["NgayYLenh"] == "16/12/2026"
-    assert first["rowKey"] == "YEU_CAU_PHA|1000000001|THUOC GIA A 10MG|1|CHAI|2026-12-16"
-    assert parsed.rows[1]["rowKey"].split("|")[2:5] == ["THUỐC GIẢ B", "0.5", "LỌ"]
-    assert parsed.rows[2]["LieuDung"] == 2
-    assert len(parsed.content_hash) == 64
+# ---------------------------------------------------------------- đọc Excel (so với trang web)
 
 
-# Cấu trúc giống báo cáo PHA00B01902 (Đã pha): 8 dòng đầu trang, tiêu đề ở dòng 9, ô trộn để lại cột trống.
-HEADER_1902 = [
-    None, "STT", "Ngày y lệnh", None, None, "Mã đơn thuốc", "Bác sĩ kê đơn", "Khoa", "Tên bệnh nhân", None, None,
-    "Mã bệnh nhân", "Năm sinh", None, "Giới tính", "Đối tương BHYT", "Mã dược", "Tên thuốc", None,
-    "Tên hoạt chất - hàm lượng", None, "Đơn vị tính", "Số lô", "Hạn dùng", "Số lượng xuất", "Người duyệt đơn",
-    None, "Ngày pha thuốc",
-]
+@pytest.mark.parametrize("slug,fmt", [("yeu-cau-pha", "YEU_CAU_PHA"), ("da-pha", "DA_PHA")])
+def test_parse_matches_web_vectors(slug, fmt):
+    expected = vector(slug)
+    parsed = ehos_rows.parse_export(VECTORS / f"{slug}.xlsx", fmt)
+    assert parsed.header_row == 12
+    assert parsed.invalid_rows == expected["invalidRows"]
+    assert parsed.duplicate_rows == expected["duplicateRows"]
+    assert [json.loads(ehos_rows.fe_parser.json_compact(r)) for r in parsed.rows] == expected["rows"]
+    body = ehos_rows.build_payload(parsed, expected["fileName"])
+    assert body["meta"] == expected["requestBody"]["meta"]
+    assert body["lots"] == expected["requestBody"]["lots"]
 
 
-def fake_1902_row(stt, ma_don, so_lo):
-    return [
-        None, stt, "2026-12-11 09:00:00", None, None, ma_don, "Bac Si Gia", "KHOA GIA", "BENH NHAN GIA", None, None,
-        "990000001", "1970", None, "NAM", "Bảo hiểm giả", "99.00001", "Hoat chat gia (Thuoc Gia 80mg/4ml) ", None,
-        "Hoat chat gia - 80mg/4ml", None, "Lọ", so_lo, "2028-09-30", 1, "Duoc Si Gia", None, "2026-12-14",
-    ]
+def test_fe_parser_is_a_copy_of_reference():
+    """worker/fe_parser.py phải giữ nguyên phần code của docs/automation-import/reference_parser.py."""
+    ref = (VECTORS.parent / "reference_parser.py").read_text(encoding="utf-8")
+    mine = (Path(ehos_rows.fe_parser.__file__)).read_text(encoding="utf-8")
+    ref_body = ref.split('"""', 2)[2].split("# ------------------------------------------------------------------ đối chiếu")[0]
+    mine_body = mine.split('"""', 2)[2]
+    assert mine_body.strip() == ref_body.strip()
 
 
-def test_parse_1902_layout(tmp_path):
+def test_wrong_format_for_screen_is_refused():
+    with pytest.raises(ehos_rows.ExcelReadError, match="DA_PHA"):
+        ehos_rows.parse_export(DA_PHA, "YEU_CAU_PHA")
+
+
+def test_summary_has_no_patient_values():
+    summary = ehos_rows.parse_export(DA_PHA, "DA_PHA").summary()
+    text = json.dumps(summary, ensure_ascii=False)
+    assert "Giả" not in text and "9912160001" not in text
+    assert summary["columns"]["MaDon"] == "Mã đơn thuốc"
+    assert summary["duplicate_excel_rows"]
+
+
+def test_header_not_on_row_12_is_refused(tmp_path):
     wb = openpyxl.Workbook()
     ws = wb.active
-    for i in range(8):
-        ws.append([None] * 3 + [f"Đầu trang giả {i}"] if i % 2 else [])
-    ws.append(HEADER_1902)
-    ws.append(fake_1902_row(1, "9900000001", "LOTA1"))
-    ws.append(fake_1902_row(2, "9900000002", "LOTA2"))
-    wb.save(tmp_path / "DaPha_1.xlsx")
-    parsed = ehos_rows.parse_export(tmp_path / "DaPha_1.xlsx", "DA_PHA")
-    assert parsed.header_row == 9
-    assert parsed.missing_required == []
-    assert parsed.columns["MaDon"] == "Mã đơn thuốc"
-    assert parsed.columns["LieuDung"] == "Số lượng xuất"
-    assert parsed.columns["HoatChat"] == "Tên hoạt chất - hàm lượng"
-    assert parsed.columns["NgayPha"] == "Ngày pha thuốc"
-    assert parsed.columns["DoiTuongBHYT"] == "Đối tương BHYT"
-    assert len(parsed.rows) == 2
-    # Đã pha: khóa dùng ngày pha và số lô.
-    assert parsed.rows[0]["rowKey"].endswith("|1|LỌ|2026-12-14|LOTA1")
-
-
-def test_summary_has_no_patient_values(tmp_path):
-    summary = ehos_rows.parse_export(write_export(tmp_path / "YeuCau_1.xlsx"), "YEU_CAU_PHA").summary()
-    text = json.dumps(summary, ensure_ascii=False)
-    assert "Nguyen Van Gia" not in text and "BN0001" not in text
-    assert summary["columns"]["MaDon"] == "Mã đơn"
-    assert summary["unmapped_headers"] == ["STT"]
-
-
-def test_missing_header_raises(tmp_path):
-    wb = openpyxl.Workbook()
-    wb.active.append(["không", "phải", "báo cáo"])
+    ws["E6"] = "BÁO CÁO DANH SÁCH THUỐC ĐÃ THỰC HIỆN PHA"
+    ws.append([])
+    ws["B9"], ws["F9"], ws["R9"] = "STT", "Mã đơn thuốc", "Tên thuốc"
     wb.save(tmp_path / "x.xlsx")
-    with pytest.raises(ehos_rows.ExcelReadError):
-        ehos_rows.parse_export(tmp_path / "x.xlsx", "YEU_CAU_PHA")
+    with pytest.raises(ehos_rows.ExcelReadError, match="Dòng 12"):
+        ehos_rows.parse_export(tmp_path / "x.xlsx", "DA_PHA")
 
 
 def test_not_an_excel_file(tmp_path):
     (tmp_path / "x.xlsx").write_bytes(b"<html>bao cao</html>")
     with pytest.raises(ehos_rows.ExcelReadError):
         ehos_rows.parse_export(tmp_path / "x.xlsx", "YEU_CAU_PHA")
-
-
-def test_split_lots_and_payload(tmp_path):
-    parsed = ehos_rows.parse_export(write_export(tmp_path / "YeuCau_1.xlsx"), "YEU_CAU_PHA")
-    payload = ehos_rows.build_payload(parsed, lot_rows=2)
-    assert payload["meta"] == {
-        "format": "YEU_CAU_PHA",
-        "contentHash": parsed.content_hash,
-        "totalRows": 3,
-        "fileName": "YeuCau_1.xlsx",
-    }
-    assert [len(json.loads(lot)) for lot in payload["lots"]] == [2, 1]
-
-
-def test_js_number():
-    assert ehos_rows.js_number(1.0) == "1"
-    assert ehos_rows.js_number(0.5) == "0.5"
-    assert ehos_rows.js_number(12) == "12"
 
 
 # ---------------------------------------------------------------- client
@@ -260,7 +213,7 @@ def test_dry_run_reads_but_does_not_send(tmp_path):
     result = feat.run()
     assert result.ok
     assert result.message.startswith("Chạy thử.")
-    assert "đọc được 3 dòng" in result.message
+    assert "đọc được 66 dòng" in result.message
     assert client.created == []
     assert (exports / "YeuCau_20261216_090000.xlsx").exists()
     assert "đã xử lý" in feat.run().message
@@ -283,7 +236,7 @@ def test_send_uploads_records_history_and_moves_file(tmp_path):
     client = FakeClient(statuses=("running", "done"))
     feat, exports = make(tmp_path, client)
     write_export(exports / "YeuCau_20261216_090000.xlsx")
-    write_export(exports / "DaPha_20261216_090000.xlsx")
+    write_export(exports / "DaPha_20261216_090000.xlsx", DA_PHA)
     result = feat.run()
     assert result.ok, result.message
     assert "mới 2, cập nhật 0, trùng 1, lỗi 0" in result.message
@@ -348,37 +301,3 @@ def test_newest_export_ignores_subfolders(tmp_path):
     write_export(exports / "da-gui" / "YeuCau_20261216_100000.xlsx")
     assert newest_export(exports, feat.export_cfg.targets[0]) is None
 
-
-# Cấu trúc giống báo cáo PHA00B01903 (Yêu cầu pha): ngày pha, số lô, hạn dùng để trống; số lượng có số lẻ.
-HEADER_1903 = [
-    None, "STT", "Ngày y lệnh", None, None, None, "Ngày pha thuốc", "Mã đơn thuốc", "Bác sĩ kê đơn", "Khoa", None, None,
-    "Tên bệnh nhân", None, "Mã bệnh nhân", "Năm sinh", "Giới tính", "Đối tương BHYT", None, "Mã dược", None,
-    "Tên thuốc", "Tên hoạt chất - hàm lượng", "Đơn vị tính", "Số lô", None, "Hạn dùng", None, None, "Số lượng",
-]
-
-
-def fake_1903_row(stt, ma_don, so_luong):
-    return [
-        None, stt, "2026-12-07 12:00:00", None, None, None, None, ma_don, "Bac Si Gia", "KHOA GIA", None, None,
-        "BENH NHAN GIA", None, "990000002", "1968", "NỮ", "Bảo hiểm giả", None, "99.00002", None,
-        "Thuoc Gia 20mg/2ml (Hoat chat gia)", "Hoat chat gia - 10mg/ml", "Lọ", None, None, None, None, None, so_luong,
-    ]
-
-
-def test_parse_1903_layout(tmp_path):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    for _ in range(8):
-        ws.append([])
-    ws.append(HEADER_1903)
-    ws.append(fake_1903_row(1, "9900000003", 2))
-    ws.append(fake_1903_row(2, "9900000003", 1.1000000000000001))
-    wb.save(tmp_path / "YeuCau_1.xlsx")
-    parsed = ehos_rows.parse_export(tmp_path / "YeuCau_1.xlsx", "YEU_CAU_PHA")
-    assert parsed.header_row == 9
-    assert parsed.missing_required == []
-    assert parsed.columns["LieuDung"] == "Số lượng"
-    assert len(parsed.rows) == 2
-    assert parsed.rows[1]["SoLo"] is None
-    # Số lẻ in giống JavaScript: 1.1000000000000001 -> "1.1"; Yêu cầu pha dùng ngày y lệnh.
-    assert parsed.rows[1]["rowKey"].endswith("|1.1|LỌ|2026-12-07")

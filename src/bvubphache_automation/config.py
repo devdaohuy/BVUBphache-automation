@@ -113,7 +113,6 @@ class WorkerImportSection:
     schedule: ScheduleConfig = field(
         default_factory=lambda: ScheduleConfig(1, frozenset({1, 2, 3, 4, 5, 6}), time(7, 0), time(17, 30))
     )
-    lot_rows: int = 50
     request_timeout_seconds: float = 30
     poll_timeout_seconds: float = 90
     poll_interval_seconds: float = 3
@@ -252,16 +251,12 @@ def _parse_worker_import(raw: dict) -> WorkerImportSection:
         if fmt not in IMPORT_FORMATS:
             raise ConfigError(f"{where}.formats.{key}: dùng \"YEU_CAU_PHA\" hoặc \"DA_PHA\"")
         formats.append((key, fmt))
-    lot_rows = _get(raw, "lot_rows", default.lot_rows, int, where)
-    if not 1 <= lot_rows <= 500:
-        raise ConfigError(f"{where}.lot_rows: từ 1 đến 500")
     return WorkerImportSection(
         enabled=_get(raw, "enabled", default.enabled, bool, where),
         mode=mode,
         base_url=base_url,
         agent_key_file=_get(raw, "agent_key_file", default.agent_key_file, str, where) or default.agent_key_file,
         schedule=_parse_schedule(raw, where, default.schedule),
-        lot_rows=lot_rows,
         request_timeout_seconds=float(_get(raw, "request_timeout_seconds", 30, (int, float), where)),
         poll_timeout_seconds=float(_get(raw, "poll_timeout_seconds", 90, (int, float), where)),
         poll_interval_seconds=max(0.5, float(_get(raw, "poll_interval_seconds", 3, (int, float), where))),

@@ -9,8 +9,8 @@ Hai chế độ:
 - "send" (gửi thật): gửi lên worker, chờ kết quả, ghi lịch sử, chuyển file đã gửi vào
   exports/da-gui/<ngày>/.
 
-Khi cách đọc Excel chưa được đối chiếu với trang web (SPEC_VERIFIED = False) thì không gửi
-thật, để không tạo khóa dòng lệch với lúc DS import tay.
+Cách đọc file nằm ở worker/fe_parser.py, giống hệt trang Nhập liệu Excel, nên file app gửi và file DS
+import tay có cùng khóa: worker không tạo trùng.
 """
 
 from __future__ import annotations
@@ -154,7 +154,7 @@ class WorkerImport(Feature):
             self._move_sent(path)
             return FileResult(True, f"{path.name} không có dòng nào để gửi")
 
-        payload = ehos_rows.build_payload(parsed, self.cfg.lot_rows)
+        payload = ehos_rows.build_payload(parsed)
         resp = client.create_import_job(payload)
         job = resp.get("job") or {}
         duplicate = resp.get("duplicate")
@@ -277,8 +277,9 @@ def _describe(summary) -> str:
 
 def _warn(summary: dict) -> str:
     notes = []
-    if summary.get("missing_required"):
-        notes.append("thiếu cột " + ", ".join(summary["missing_required"]))
-    if summary.get("skipped_rows"):
-        notes.append(f"bỏ {summary['skipped_rows']} dòng thiếu dữ liệu")
+    invalid = sum(summary.get("invalid", {}).values())
+    if invalid:
+        notes.append(f"bỏ {invalid} dòng thiếu dữ liệu")
+    if summary.get("duplicate_excel_rows"):
+        notes.append(f"bỏ {len(summary['duplicate_excel_rows'])} dòng trùng")
     return f" ({'; '.join(notes)})" if notes else ""

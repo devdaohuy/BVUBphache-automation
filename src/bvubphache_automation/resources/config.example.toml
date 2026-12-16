@@ -99,7 +99,8 @@ enabled = false
 # "dry_run" = chạy thử: chỉ đọc file và ghi tóm tắt vào log, không gửi.
 # "send"    = gửi thật lên worker. Chỉ dùng khi đã chạy thử ổn.
 mode = "dry_run"
-# Địa chỉ worker, ví dụ "https://ten-worker.ten-tai-khoan.workers.dev" (bản thử trước, bản thật sau).
+# Địa chỉ worker. Bản thử: "https://bvubphache-worker-staging.bvubphache.workers.dev"
+# Bản thật (chỉ dùng khi đã thử xong): "https://bvubphache-worker-production.bvubphache.workers.dev"
 base_url = ""
 # File chứa agent key (một dòng). Không đưa file này lên GitHub. Có thể dùng biến BVUB_AGENT_KEY thay file.
 agent_key_file = "data/agent_key.txt"
@@ -107,7 +108,6 @@ interval_minutes = 1
 active_days = [1, 2, 3, 4, 5, 6]
 active_from = "07:00"
 active_to = "17:30"
-lot_rows = 50
 request_timeout_seconds = 30
 poll_timeout_seconds = 90
 keep_days = 30
