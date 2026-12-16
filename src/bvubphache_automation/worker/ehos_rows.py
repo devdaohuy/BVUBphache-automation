@@ -4,8 +4,8 @@ Worker không tự đọc Excel: trang web đọc file, gửi các dòng kèm "r
 worker bỏ qua dòng có rowKey đã nhập. Muốn import tự động không tạo trùng với import tay thì
 app phải đọc file và tạo rowKey GIỐNG HỆT trang web.
 
-CHƯA ĐỐI CHIẾU: tên cột và cách tạo rowKey dưới đây là bản tạm, suy ra từ dữ liệu trên worker
-(khóa có dạng LOẠI|mã đơn|tên thuốc|liều|đơn vị|ngày y lệnh[|số lô]). Khi có mã nguồn trang web
+CHƯA ĐỐI CHIẾU HẾT: tên cột 1902 (Đã pha) đã khớp file mẫu cấu trúc anh gửi 16/12; 1903 chưa có mẫu.
+Cách tạo rowKey là bản tạm, suy ra từ dữ liệu trên worker (xem row_key). Khi có mã nguồn trang web
 và bộ dữ liệu mẫu đối chiếu thì sửa ở đây và đặt SPEC_VERIFIED = True. Trước đó app chỉ chạy thử
 (đọc file, ghi log), không gửi lên worker.
 """
@@ -36,26 +36,26 @@ REQUIRED_FIELDS = ("MaDon", "MaBN", "TenBenhNhan", "TenThuoc", "LieuDung", "DonV
 
 # Tên cột trên file eHospital (viết thường, bỏ dấu) cho từng trường. BẢN TẠM, chờ đối chiếu.
 HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "MaDon": ("ma don", "ma phieu", "so phieu", "ma y lenh"),
+    "MaDon": ("ma don thuoc", "ma don", "ma phieu", "so phieu", "ma y lenh"),
     "MaBN": ("ma bn", "ma benh nhan", "ma nguoi benh"),
     "TenBenhNhan": ("ten benh nhan", "ho ten", "ho va ten", "ho ten benh nhan", "ten nguoi benh"),
-    "DoiTuongBHYT": ("doi tuong", "doi tuong bhyt"),
+    "DoiTuongBHYT": ("doi tuong bhyt", "doi tuong"),
     "NgaySinh": ("ngay sinh", "nam sinh"),
     "GioiTinh": ("gioi tinh", "gioi"),
     "Khoa": ("khoa", "khoa phong", "khoa chi dinh"),
     "NgayYLenh": ("ngay y lenh", "ngay chi dinh", "ngay ke"),
-    "NgayPha": ("ngay pha", "ngay thuc hien", "ngay thuc hien pha"),
+    "NgayPha": ("ngay pha thuoc", "ngay pha", "ngay thuc hien", "ngay thuc hien pha"),
     "DichVu": ("dich vu", "ten dich vu"),
     "MaDuoc": ("ma duoc",),
     "MaThuoc": ("ma thuoc",),
     "TenThuoc": ("ten thuoc", "ten biet duoc", "ten thuong mai"),
-    "LieuDung": ("lieu dung", "lieu", "so luong", "sl"),
+    "LieuDung": ("lieu dung", "lieu", "so luong xuat", "so luong", "sl"),
     "DonVi": ("don vi", "dvt", "don vi tinh"),
     "SoLo": ("so lo", "lo"),
     "HanDung": ("han dung", "han su dung", "hsd"),
-    "BacSi": ("bac si", "bac si chi dinh", "nguoi chi dinh"),
+    "BacSi": ("bac si ke don", "bac si", "bac si chi dinh", "nguoi chi dinh"),
     "HamLuong": ("ham luong", "nong do ham luong"),
-    "HoatChat": ("hoat chat", "ten hoat chat"),
+    "HoatChat": ("ten hoat chat - ham luong", "hoat chat", "ten hoat chat"),
     "TrangThai": ("trang thai",),
     "DuongDung": ("duong dung",),
 }
@@ -226,20 +226,34 @@ def find_header(table: list[list[Any]]) -> tuple[int, dict[str, int], list[str]]
     return best
 
 
+def key_text(value: Any) -> str:
+    """Chữ trong rowKey: viết HOA, giữ dấu, gộp khoảng trắng (thấy trên worker: "TAXOTERE 80MG/4ML", "LỌ")."""
+    return re.sub(r"\s+", " ", str(value if value is not None else "")).strip().upper()
+
+
 def row_key(fmt: str, row: dict[str, Any]) -> str | None:
-    """Khóa chống trùng của một dòng. BẢN TẠM, chờ đối chiếu với trang web."""
-    ngay = iso_day(row.get("NgayYLenh")) or ""
+    """Khóa chống trùng của một dòng. BẢN TẠM, chờ đối chiếu với trang web.
+
+    Đã biết từ dữ liệu worker (16/12):
+    - YEU_CAU_PHA|MaDon|TÊN THUỐC|liều|ĐƠN VỊ|ngày y lệnh
+    - DA_PHA|MaDon|TÊN THUỐC|số lượng xuất|ĐƠN VỊ|ngày pha|số lô
+    - TÊN THUỐC là tên trong danh mục thuốc của web (tra theo mã dược), viết hoa. File 1902 ghi
+      "Hoạt chất (Tên thuốc)", nên lấy thẳng cột Tên thuốc sẽ KHÔNG khớp. Chưa biết trang web tra
+      danh mục hay tách chuỗi, nên chưa bật gửi thật.
+    """
+    day_field = "NgayPha" if fmt == "DA_PHA" else "NgayYLenh"
+    ngay = iso_day(row.get(day_field)) or ""
     lieu = row.get("LieuDung")
     parts = [
         fmt,
         row.get("MaDon") or "",
-        fold_text(row.get("TenThuoc")),
+        key_text(row.get("TenThuoc")),
         js_number(lieu) if lieu is not None else "",
-        fold_text(row.get("DonVi")),
+        key_text(row.get("DonVi")),
         ngay,
     ]
     if fmt == "DA_PHA":
-        parts.append(re.sub(r"\s+", " ", row.get("SoLo") or "").strip())
+        parts.append(key_text(row.get("SoLo")))
     if not parts[1] or not parts[2]:
         return None
     return "|".join(parts)

@@ -46,15 +46,49 @@ def test_parse_export_maps_columns_and_skips_incomplete(tmp_path):
     assert first["MaDon"] == "1000000001"
     assert first["LieuDung"] == 1
     assert first["NgayYLenh"] == "16/12/2026"
-    assert first["rowKey"] == "YEU_CAU_PHA|1000000001|thuoc gia a 10mg|1|chai|2026-12-16"
-    assert parsed.rows[1]["rowKey"].split("|")[2:5] == ["thuoc gia b", "0.5", "lo"]
+    assert first["rowKey"] == "YEU_CAU_PHA|1000000001|THUOC GIA A 10MG|1|CHAI|2026-12-16"
+    assert parsed.rows[1]["rowKey"].split("|")[2:5] == ["THUỐC GIẢ B", "0.5", "LỌ"]
     assert parsed.rows[2]["LieuDung"] == 2
     assert len(parsed.content_hash) == 64
 
 
-def test_da_pha_row_key_includes_lot(tmp_path):
-    parsed = ehos_rows.parse_export(write_export(tmp_path / "DaPha_1.xlsx"), "DA_PHA")
-    assert parsed.rows[0]["rowKey"].endswith("|2026-12-16|LOT0001")
+# Cấu trúc giống báo cáo PHA00B01902 (Đã pha): 8 dòng đầu trang, tiêu đề ở dòng 9, ô trộn để lại cột trống.
+HEADER_1902 = [
+    None, "STT", "Ngày y lệnh", None, None, "Mã đơn thuốc", "Bác sĩ kê đơn", "Khoa", "Tên bệnh nhân", None, None,
+    "Mã bệnh nhân", "Năm sinh", None, "Giới tính", "Đối tương BHYT", "Mã dược", "Tên thuốc", None,
+    "Tên hoạt chất - hàm lượng", None, "Đơn vị tính", "Số lô", "Hạn dùng", "Số lượng xuất", "Người duyệt đơn",
+    None, "Ngày pha thuốc",
+]
+
+
+def fake_1902_row(stt, ma_don, so_lo):
+    return [
+        None, stt, "2026-12-11 09:00:00", None, None, ma_don, "Bac Si Gia", "KHOA GIA", "BENH NHAN GIA", None, None,
+        "990000001", "1970", None, "NAM", "Bảo hiểm giả", "99.00001", "Hoat chat gia (Thuoc Gia 80mg/4ml) ", None,
+        "Hoat chat gia - 80mg/4ml", None, "Lọ", so_lo, "2028-09-30", 1, "Duoc Si Gia", None, "2026-12-14",
+    ]
+
+
+def test_parse_1902_layout(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for i in range(8):
+        ws.append([None] * 3 + [f"Đầu trang giả {i}"] if i % 2 else [])
+    ws.append(HEADER_1902)
+    ws.append(fake_1902_row(1, "9900000001", "LOTA1"))
+    ws.append(fake_1902_row(2, "9900000002", "LOTA2"))
+    wb.save(tmp_path / "DaPha_1.xlsx")
+    parsed = ehos_rows.parse_export(tmp_path / "DaPha_1.xlsx", "DA_PHA")
+    assert parsed.header_row == 9
+    assert parsed.missing_required == []
+    assert parsed.columns["MaDon"] == "Mã đơn thuốc"
+    assert parsed.columns["LieuDung"] == "Số lượng xuất"
+    assert parsed.columns["HoatChat"] == "Tên hoạt chất - hàm lượng"
+    assert parsed.columns["NgayPha"] == "Ngày pha thuốc"
+    assert parsed.columns["DoiTuongBHYT"] == "Đối tương BHYT"
+    assert len(parsed.rows) == 2
+    # Đã pha: khóa dùng ngày pha và số lô.
+    assert parsed.rows[0]["rowKey"].endswith("|1|LỌ|2026-12-14|LOTA1")
 
 
 def test_summary_has_no_patient_values(tmp_path):
