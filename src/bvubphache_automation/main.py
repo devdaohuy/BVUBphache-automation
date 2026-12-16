@@ -84,7 +84,12 @@ def main(argv: list[str] | None = None) -> int:
             from .ui.main_window import MainWindow
 
             MainWindow(
-                runner, log_handles.memory, paths, activity_log=log_handles.activity, status_window=cfg.app.status_window
+                runner,
+                log_handles.memory,
+                paths,
+                activity_log=log_handles.activity,
+                status_window=cfg.app.status_window,
+                status_window_only_running=cfg.app.status_window_only_running,
             ).run()
     except KeyboardInterrupt:
         pass

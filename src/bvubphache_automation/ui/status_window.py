@@ -15,9 +15,10 @@ from datetime import datetime
 from typing import Sequence
 
 from .. import APP_NAME
+from ..core.feature import Status
 from ..core.runner import FeatureView
 from ..logs import LogEntry
-from .status_view import recent_lines, summarize
+from .status_view import AutoHide, finished_headline, recent_lines, summarize
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,10 @@ BG = "#1e2a33"
 FG = "#e8eef2"
 FG_DIM = "#9fb0bc"
 TOPMOST_EVERY_S = 30
+# Đặt ở góc trên thì thụt xuống dưới thanh tiêu đề + thanh tab của eHospital (cao ~57 px khi phóng to),
+# để không che nút đóng/thu nhỏ và các tab. App không bấm gì ở vùng góc trên bên phải.
+TOP_CLEAR = 64
+LINGER_S = 15
 
 # Windows API
 GWL_EXSTYLE = -20
@@ -61,16 +66,18 @@ def work_area(root: tk.Misc) -> tuple[int, int, int, int]:
 def corner_xy(position: str, area: tuple[int, int, int, int], w: int = WIDTH, h: int = HEIGHT) -> tuple[int, int]:
     left, top, right, bottom = area
     x = right - w - MARGIN if position.endswith("right") else left + MARGIN
-    y = bottom - h - MARGIN if position.startswith("bottom") else top + MARGIN
+    y = bottom - h - MARGIN if position.startswith("bottom") else top + TOP_CLEAR
     return x, y
 
 
 class StatusWindow:
-    def __init__(self, root: tk.Tk, position: str = "bottom-right"):
+    def __init__(self, root: tk.Tk, position: str = "top-right", only_running: bool = True):
         self.root = root
         self.position = position
         self._blink = False
         self._last_topmost = 0.0
+        self._shown = False
+        self.autohide = AutoHide(only_running=only_running, linger_s=LINGER_S)
 
         win = tk.Toplevel(root)
         self.win = win
@@ -97,9 +104,19 @@ class StatusWindow:
 
         x, y = corner_xy(position, work_area(root))
         win.geometry(f"{WIDTH}x{HEIGHT}+{x}+{y}")
-        win.deiconify()
-        win.update_idletasks()
-        self._make_click_through()
+        if not only_running:
+            self._show()
+
+    def _show(self) -> None:
+        self.win.deiconify()
+        self.win.update_idletasks()
+        self._make_click_through()  # đặt lại mỗi lần hiện cho chắc
+        self._last_topmost = 0.0
+        self._shown = True
+
+    def _hide(self) -> None:
+        self.win.withdraw()
+        self._shown = False
 
     def _hwnd(self) -> int:
         return int(self.win.wm_frame(), 16)
@@ -137,7 +154,18 @@ class StatusWindow:
     def refresh(self, views: Sequence[FeatureView], paused: bool, activity: Sequence[LogEntry]) -> None:
         now = datetime.now()
         summary = summarize(views, paused, now)
-        self.headline.configure(text=summary.headline, fg=summary.color)
+        visible = self.autohide.update(summary.running, now.timestamp())
+        if not visible:
+            if self._shown:
+                self._hide()
+            return
+        if not self._shown:
+            self._show()
+        headline, color = summary.headline, summary.color
+        if self.autohide.lingering and self.autohide.finished_at is not None:
+            failed = any(v.status in (Status.ERROR, Status.ALERT) for v in views)
+            headline, color = finished_headline(failed, datetime.fromtimestamp(self.autohide.finished_at))
+        self.headline.configure(text=headline, fg=color)
         # Chấm tròn nhấp nháy khi đang chạy, đứng yên khi chờ; đồng hồ chạy từng giây cho biết app còn sống.
         self._blink = not self._blink if summary.running else False
         self.dot.configure(fg=summary.color if not self._blink else BG)

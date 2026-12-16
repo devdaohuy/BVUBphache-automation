@@ -70,3 +70,43 @@ def test_recent_lines_keeps_last_and_cuts():
     assert lines == [f"10:00:0{i} Bước {i}/18: bấm ô Tìm" for i in range(3, 7)]
     assert shorten("a" * 10, 5) == "aaaa…"
     assert shorten("x  y\nz", 20) == "x y z"
+
+
+def test_autohide_only_while_running_then_linger():
+    from bvubphache_automation.ui.status_view import AutoHide
+
+    h = AutoHide(only_running=True, linger_s=15)
+    assert h.update(False, 0) is False  # mở app, đang chờ: ẩn
+    assert h.update(True, 10) is True  # đang chạy: hiện
+    assert h.update(True, 50) is True
+    assert h.update(False, 60) is True and h.lingering  # vừa xong: hiện thêm
+    assert h.update(False, 74) is True
+    assert h.update(False, 75) is False  # hết 15 giây: ẩn
+    assert h.update(True, 300) is True  # lần chạy sau lại hiện
+
+
+def test_autohide_always():
+    from bvubphache_automation.ui.status_view import AutoHide
+
+    h = AutoHide(only_running=False)
+    assert h.update(False, 0) is True and h.update(True, 1) is True and h.update(False, 999) is True
+
+
+def test_finished_headline():
+    from bvubphache_automation.ui.status_view import finished_headline
+
+    text, color = finished_headline(False, datetime(2026, 12, 16, 10, 59, 40))
+    assert text == "XONG lúc 10:59:40 - OK" and color == COLOR_OK
+    text, color = finished_headline(True, datetime(2026, 12, 16, 10, 59, 40))
+    assert "có lỗi" in text and color == COLOR_ERROR
+
+
+def test_autohide_lingering_expires_in_always_mode():
+    from bvubphache_automation.ui.status_view import AutoHide
+
+    h = AutoHide(only_running=False, linger_s=15)
+    h.update(True, 0)
+    h.update(False, 10)
+    assert h.lingering
+    h.update(False, 30)
+    assert not h.lingering

@@ -63,6 +63,7 @@ class MainWindow:
         paths: AppPaths,
         activity_log: MemoryLogHandler | None = None,
         status_window: str = "off",
+        status_window_only_running: bool = True,
     ):
         self.runner = runner
         self.memory_log = memory_log
@@ -70,6 +71,7 @@ class MainWindow:
         self.paths = paths
         self._last_seq = 0
         self._status_window_pos = status_window
+        self._status_window_only_running = status_window_only_running
         self.status_window = None
 
         self.root = tk.Tk()
@@ -99,7 +101,7 @@ class MainWindow:
         try:
             from .status_window import StatusWindow
 
-            self.status_window = StatusWindow(self.root, self._status_window_pos)
+            self.status_window = StatusWindow(self.root, self._status_window_pos, self._status_window_only_running)
         except Exception:  # noqa: BLE001 - cửa sổ phụ lỗi thì app vẫn chạy
             log.exception("Không mở được cửa sổ trạng thái nhỏ")
             self.status_window = None

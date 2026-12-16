@@ -350,28 +350,45 @@ class PywinautoEhosDriver:
         """
         if self._app is None:
             return
-        closed = 0
+        closed: list[str] = []
         try:
-            for win in self._app.windows():
+            candidates = list(self._app.windows())
+            if self._main is not None:
+                candidates += list(self._main.children(control_type="Window"))
+            for win in candidates:
                 try:
                     if win.class_name() == "#32770":
+                        desc = _describe_dialog(win)
                         win.close()
-                        closed += 1
+                        closed.append(desc)
                 except Exception:  # noqa: BLE001
                     continue
             if self._main is not None:
-                for child in self._main.children(control_type="Window"):
-                    try:
-                        if child.class_name() == "#32770":
-                            child.close()
-                            closed += 1
-                    except Exception:  # noqa: BLE001
-                        continue
                 self._main.set_focus()
         except Exception as exc:  # noqa: BLE001
             log.debug("Tự phục hồi không trọn vẹn: %s", exc)
         if closed:
-            log.warning("Tự phục hồi: đã đóng %d hộp thoại kẹt", closed)
+            # Ghi rõ đóng hộp nào (hộp Save, thông báo của eHospital...) để biết vì sao lần chạy lỗi.
+            log.warning("Tự phục hồi: đã đóng %d hộp thoại kẹt: %s", len(closed), " | ".join(closed))
+
+
+def _describe_dialog(win: Any) -> str:
+    """Tiêu đề + vài dòng chữ trong hộp thoại, ví dụ: 'Save file:' hoặc 'Thông báo: Không có dữ liệu'."""
+    try:
+        title = win.window_text() or "(không tiêu đề)"
+    except Exception:  # noqa: BLE001
+        title = "(không đọc được tiêu đề)"
+    texts: list[str] = []
+    try:
+        for child in win.descendants(control_type="Text"):
+            text = " ".join((child.window_text() or "").split())
+            if text and text not in texts:
+                texts.append(text)
+            if len(texts) >= 3:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    return f"'{title}'" + (f": {' / '.join(texts)}"[:200] if texts else "")
 
 
 def _escape_keys(text: str) -> str:

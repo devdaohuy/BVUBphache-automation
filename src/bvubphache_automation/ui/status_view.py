@@ -61,3 +61,52 @@ def recent_lines(entries: Iterable[LogEntry], count: int = 4, width: int = 60) -
     """Các dòng tiến độ gần nhất, mỗi dòng "HH:MM:SS nội dung" (đã cắt cho vừa cửa sổ)."""
     picked = [e for e in entries if e.text.strip()][-count:]
     return [shorten(f"{e.time:%H:%M:%S} {e.text}", width) for e in picked]
+
+
+class AutoHide:
+    """Quyết định cửa sổ trạng thái có hiện không.
+
+    only_running=True: chỉ hiện khi app đang thao tác; chạy xong hiện thêm linger_s giây (để thấy kết quả) rồi ẩn.
+    only_running=False: luôn hiện.
+    """
+
+    def __init__(self, only_running: bool = True, linger_s: float = 15):
+        self.only_running = only_running
+        self.linger_s = linger_s
+        self._was_running = False
+        self._finished_at: float | None = None
+        self._now = 0.0
+
+    def update(self, running: bool, now: float) -> bool:
+        self._now = now
+        if running:
+            self._was_running = True
+            self._finished_at = None
+            return True
+        if self._was_running:
+            self._was_running = False
+            self._finished_at = now
+        if not self.only_running:
+            return True
+        return self._finished_at is not None and now - self._finished_at < self.linger_s
+
+    @property
+    def finished_at(self) -> float | None:
+        """Lúc lần chạy gần nhất kết thúc (timestamp), None nếu đang chạy hoặc chưa chạy."""
+        return self._finished_at
+
+    @property
+    def lingering(self) -> bool:
+        """Đang trong mấy giây hiện kết quả sau khi chạy xong."""
+        return (
+            self._finished_at is not None
+            and not self._was_running
+            and self._now - self._finished_at < self.linger_s
+        )
+
+
+def finished_headline(failed: bool, finished: datetime) -> tuple[str, str]:
+    """Dòng tóm tắt hiện trong mấy giây sau khi chạy xong."""
+    if failed:
+        return f"XONG lúc {finished:%H:%M:%S} - có lỗi, xem màn hình chính", COLOR_ERROR
+    return f"XONG lúc {finished:%H:%M:%S} - OK", COLOR_OK

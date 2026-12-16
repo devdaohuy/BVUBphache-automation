@@ -15,9 +15,12 @@ log_keep_days = 30
 log_level = "INFO"
 # true = mở app lên thì đứng chờ, phải bấm "Chạy theo lịch" mới chạy.
 start_paused = false
-# Cửa sổ nhỏ luôn nằm trên cùng, báo app đang chạy và bước đang làm (chuột bấm xuyên qua được).
-# Góc màn hình: "bottom-right", "top-right", "bottom-left", "top-left". "off" = không hiện.
-status_window = "bottom-right"
+# Cửa sổ nhỏ nằm trên cùng, báo app đang chạy và bước đang làm (chuột bấm xuyên qua được).
+# Góc màn hình: "top-right" (dưới thanh tab eHospital, chỗ app không bấm), "bottom-right", "top-left",
+# "bottom-left". "off" = không hiện.
+status_window = "top-right"
+# true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong để xem kết quả); false = luôn hiện.
+status_window_only_running = true
 
 
 [ehospital]

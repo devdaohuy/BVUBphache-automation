@@ -84,16 +84,19 @@ Tên này hiện trong cửa sổ trạng thái nhỏ và trong log.
 
 ## Cửa sổ trạng thái nhỏ
 
-Từ 0.1.2, khi mở app có thêm một cửa sổ nhỏ luôn nằm trên cùng ở góc dưới bên phải màn hình (trên thanh taskbar):
+Từ 0.1.2, khi app đang thao tác eHospital sẽ hiện một cửa sổ nhỏ nằm trên cùng ở góc trên bên phải,
+ngay dưới thanh tab của eHospital (vùng app không bấm vào). Lúc app chờ hoặc tạm dừng thì cửa sổ ẩn đi.
 
 - dòng trên: tên app, đồng hồ chạy từng giây (đứng yên nghĩa là app bị treo);
-- dòng giữa: **ĐANG CHẠY** (chấm xanh dương nhấp nháy), **ĐANG CHỜ - lần chạy tới HH:MM** (xanh lá),
-  **TẠM DỪNG** (cam), có lỗi ở lần trước (đỏ);
+- dòng giữa: **ĐANG CHẠY** (chấm xanh dương nhấp nháy); chạy xong hiện **XONG lúc HH:MM:SS - OK** (xanh lá)
+  hoặc **- có lỗi** (đỏ) thêm 15 giây rồi ẩn;
 - 4 dòng dưới: các bước gần nhất, ví dụ `10:05:31 Bước 9/23: Gõ mã báo cáo vào ô Tìm`.
 
 Cửa sổ này không lấy focus, không hiện trên taskbar và cho chuột bấm xuyên qua, nên không cản app bấm eHospital
 (kể cả nút Save của hộp lưu file nằm ở góc dưới phải). Đổi góc hoặc tắt bằng `status_window` trong mục `[app]`
-của `config.toml`: `"bottom-right"`, `"top-right"`, `"bottom-left"`, `"top-left"` hoặc `"off"`.
+của `config.toml`: `"top-right"`, `"bottom-right"`, `"top-left"`, `"bottom-left"` hoặc `"off"`.
+Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần chạy tới HH:MM**, **TẠM DỪNG**) thì đặt
+`status_window_only_running = false`.
 
 ## Cấu trúc mã nguồn
 

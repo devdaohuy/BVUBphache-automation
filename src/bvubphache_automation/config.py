@@ -81,10 +81,12 @@ class AppSection:
     log_level: str = "INFO"
     start_paused: bool = False
     # Cửa sổ nhỏ luôn nằm trên cùng, báo app đang chạy và bước đang làm. "off" = không hiện.
-    status_window: str = "bottom-right"
+    status_window: str = "top-right"
+    # true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong); false = luôn hiện.
+    status_window_only_running: bool = True
 
 
-STATUS_WINDOW_POSITIONS = ("bottom-right", "top-right", "bottom-left", "top-left", "off")
+STATUS_WINDOW_POSITIONS = ("top-right", "bottom-right", "top-left", "bottom-left", "off")
 
 
 @dataclass(frozen=True)
@@ -228,7 +230,8 @@ def parse_config(data: dict, source_path: Path | None = None) -> Config:
         log_keep_days=_get(app_raw, "log_keep_days", 30, int, "app"),
         log_level=level,
         start_paused=_get(app_raw, "start_paused", False, bool, "app"),
-        status_window=_parse_status_window(_get(app_raw, "status_window", "bottom-right", str, "app")),
+        status_window=_parse_status_window(_get(app_raw, "status_window", "top-right", str, "app")),
+        status_window_only_running=_get(app_raw, "status_window_only_running", True, bool, "app"),
     )
 
     title_re = _get(ehos_raw, "main_window_title_re", "", str, "ehospital")

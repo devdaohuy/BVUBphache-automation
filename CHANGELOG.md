@@ -5,9 +5,11 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 ## [0.1.2] - 2026-12-16
 
 ### Thêm
-- Cửa sổ trạng thái nhỏ luôn nằm trên cùng (mặc định góc dưới phải): app đang chạy / đang chờ tới mấy giờ /
-  tạm dừng / lần trước lỗi, đồng hồ từng giây, 4 dòng bước gần nhất. Chuột bấm xuyên qua được, không lấy focus.
-  Tắt hoặc đổi góc bằng `status_window` trong `[app]`.
+- Cửa sổ trạng thái nhỏ nằm trên cùng, mặc định ở góc trên phải dưới thanh tab eHospital (chỗ app không bấm).
+  Mặc định chỉ hiện khi app đang thao tác: đang chạy gì, 4 dòng bước gần nhất, đồng hồ từng giây; chạy xong
+  hiện "XONG lúc ... - OK / có lỗi" thêm 15 giây rồi ẩn. Chuột bấm xuyên qua được, không lấy focus.
+  Cấu hình `status_window` (góc hoặc "off") và `status_window_only_running` trong `[app]`.
+- Khi tự đóng hộp thoại kẹt, log ghi rõ tiêu đề và nội dung hộp đó.
 - Bước có thể ghi `note = "..."` để đặt tên dễ hiểu, hiện trong cửa sổ trạng thái và log
   (log ghi dạng `Bước 3/18: ...`). Log ghi thêm đang xuất báo cáo nào, lần thứ mấy.
 

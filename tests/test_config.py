@@ -63,7 +63,9 @@ def test_step_note_is_label():
 
 
 def test_status_window_default_and_values():
-    assert parse_config({}).app.status_window == "bottom-right"
+    assert parse_config({}).app.status_window == "top-right"
+    assert parse_config({}).app.status_window_only_running is True
+    assert parse_config({"app": {"status_window_only_running": False}}).app.status_window_only_running is False
     assert parse_config({"app": {"status_window": "Top-Right"}}).app.status_window == "top-right"
     assert parse_config({"app": {"status_window": "off"}}).app.status_window == "off"
     with pytest.raises(ConfigError):
