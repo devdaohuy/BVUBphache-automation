@@ -128,8 +128,10 @@ da_pha = "DA_PHA"
 
 # ---------------------------------------------------------------------------
 # Máy in nhãn pha chế (cắm USB vào máy treo). App in qua driver Windows của máy in.
-# In thử một nhãn mẫu (không có dữ liệu bệnh nhân):
+# In thử một nhãn mẫu theo mẫu nhãn đang dùng, dữ liệu giả (không có dữ liệu bệnh nhân):
 #   BVUBphache-automation.exe --print-test-label
+# In nhãn đo khổ (khung + vạch thước 10 mm) để kiểm tra khổ giấy:
+#   BVUBphache-automation.exe --print-test-label --calibration
 # Xem tên máy in và khổ giấy đang có:
 #   BVUBphache-automation.exe --list-printers
 [label_printer]
@@ -147,7 +149,7 @@ margin_mm = 2
 # In ra bị lệch thì chỉnh: dương = dịch sang phải / xuống dưới, âm = sang trái / lên trên (mm).
 offset_x_mm = 0
 offset_y_mm = 0
-# Phông chữ có dấu tiếng Việt.
-font_name = "Arial"
+# Phông chữ (đơn cách, có dấu tiếng Việt), giống nhãn đang dùng.
+font_name = "Consolas"
 # Số bản in mỗi nhãn.
 copies = 1

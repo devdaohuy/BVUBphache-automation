@@ -41,7 +41,29 @@ class Rect:
     width_mm: float = 0.3
 
 
-DrawOp = Text | Line | Rect
+@dataclass(frozen=True)
+class Fill:
+    """Hình chữ nhật tô đen."""
+
+    x_mm: float
+    y_mm: float
+    w_mm: float
+    h_mm: float
+
+
+@dataclass(frozen=True)
+class Barcode:
+    """Mã vạch Code 128. Máy in vẽ vạch theo số chấm nguyên để quét được; độ rộng thật <= max_width_mm."""
+
+    x_mm: float
+    y_mm: float
+    h_mm: float
+    data: str
+    max_width_mm: float
+    align: str = "left"
+
+
+DrawOp = Text | Line | Rect | Fill | Barcode
 
 
 @dataclass(frozen=True)
@@ -71,7 +93,7 @@ def ruler_ops(geo: LabelGeometry, step_mm: float = 10) -> list[DrawOp]:
     return ops
 
 
-def build_test_label(
+def build_calibration_label(
     geo: LabelGeometry,
     *,
     printer_name: str,
@@ -135,6 +157,9 @@ def bounds_ok(ops: list[DrawOp], geo: LabelGeometry) -> list[str]:
             pts = [(op.x_mm, op.y_mm), (op.x_mm, op.y_mm + op.size_pt * 25.4 / 72)]
         elif isinstance(op, Line):
             pts = [(op.x1_mm, op.y1_mm), (op.x2_mm, op.y2_mm)]
+        elif isinstance(op, Barcode):
+            left = op.x_mm - (op.max_width_mm if op.align == "right" else op.max_width_mm / 2 if op.align == "center" else 0)
+            pts = [(left, op.y_mm), (left + op.max_width_mm, op.y_mm + op.h_mm)]
         else:
             pts = [(op.x_mm, op.y_mm), (op.x_mm + op.w_mm, op.y_mm + op.h_mm)]
         if any(not (0 <= x <= geo.width_mm and 0 <= y <= geo.height_mm) for x, y in pts):

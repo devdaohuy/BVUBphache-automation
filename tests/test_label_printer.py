@@ -7,7 +7,7 @@ import pytest
 from bvubphache_automation.config import ConfigError, example_config_path, parse_config
 from bvubphache_automation.printing import gdi
 from bvubphache_automation.printing.commands import print_test_label_cmd
-from bvubphache_automation.printing.layout import LabelGeometry, Line, Rect, Text, bounds_ok, ruler_ops, build_test_label
+from bvubphache_automation.printing.layout import LabelGeometry, Line, Rect, Text, bounds_ok, ruler_ops, build_calibration_label
 
 GEO = LabelGeometry(77.5, 100.1, 2)
 
@@ -57,7 +57,7 @@ def test_bad_label_printer(raw):
 
 
 def test_test_label_fits_inside_label():
-    ops = build_test_label(GEO, printer_name="SATO WS408 SZPL", app_version="0.3.0", now=datetime(2026, 12, 16, 16, 40))
+    ops = build_calibration_label(GEO, printer_name="SATO WS408 SZPL", app_version="0.3.0", now=datetime(2026, 12, 16, 16, 40))
     assert bounds_ok(ops, GEO) == []
     texts = [op.text for op in ops if isinstance(op, Text)]
     assert texts[0] == "NHÃN IN THỬ"
@@ -149,3 +149,70 @@ def test_painter_maps_mm_to_dots_and_shrinks_long_text():
     dc.calls.clear()
     p.draw(Line(0, 0, 0, 4))
     assert dc.calls == [("move", p.x(0), p.y(0)), ("line", p.x(0), p.y(4))]
+
+
+# --- Code 128 và mẫu nhãn pha chế -------------------------------------------------
+
+from bvubphache_automation.printing import code128  # noqa: E402
+from bvubphache_automation.printing.layout import Barcode  # noqa: E402
+from bvubphache_automation.printing.order_label import Component, OrderLabel, order_label_ops, sample_label  # noqa: E402
+
+
+def test_code128_digits_use_code_c():
+    # số chẵn chữ số -> Code C: start + 5 cặp + checksum + stop
+    vals = code128.encode_values("2612067634")
+    assert vals[0] == code128.START_C
+    assert vals[1:6] == [26, 12, 6, 76, 34]
+    assert vals[6] == (105 + sum((i + 1) * v for i, v in enumerate(vals[1:6]))) % 103
+    assert code128.total_modules("2612067634") == 90
+
+
+def test_code128_text_uses_code_b():
+    vals = code128.encode_values("TEST-01")
+    assert vals[0] == code128.START_B
+    assert code128.total_modules("TEST-01") == 112
+    widths = code128.module_widths("TEST-01")
+    assert sum(widths) == 112 and len(widths) % 2 == 1  # bắt đầu và kết thúc bằng vạch đen
+
+
+def test_code128_rejects_bad_input():
+    with pytest.raises(code128.BarcodeError):
+        code128.encode_values("")
+    with pytest.raises(code128.BarcodeError):
+        code128.encode_values("Lô")
+
+
+def test_painter_barcode_uses_whole_dots():
+    p = gdi._Painter(FakeDC(), FakeWin32ui, 203, 203, 0, 0, "Consolas", 0.0, 0.0)
+    bars = p.barcode_bars(Barcode(60, 5, 10, "2612067634", 23.5, align="center"))
+    left, right = bars[0][0], bars[-1][2]
+    assert right - left == 2 * 90  # 2 chấm/module, mã kết thúc bằng vạch đen
+    assert right - left <= round(23.5 / 25.4 * 203)
+    assert all((b[2] - b[0]) % 2 == 0 for b in bars)
+
+
+def test_sample_label_fits_and_is_fake():
+    now = datetime(2026, 12, 16, 16, 40)
+    ops = order_label_ops(GEO, sample_label(now))
+    assert bounds_ok(ops, GEO) == []
+    texts = [op.text for op in ops if isinstance(op, Text)]
+    assert "PHÒNG PHA CHẾ" in texts and "BỆNH NHÂN MẪU" in texts
+    assert any("KHÔNG DÙNG CHO BỆNH NHÂN" in t for t in texts)
+    assert "[HSD] 16:40 17/12/2026" in texts
+    assert [op.data for op in ops if isinstance(op, Barcode)] == ["0000000000"]
+
+
+def test_order_label_many_components_stay_above_notes():
+    lb = OrderLabel(
+        so_thu_tu="1", loai="BHYT", ma_don="123", khoa="K", ngay_pha="01/01/2027", ho_ten="A", ma_bn="1",
+        nam_sinh="2000", ten_thuoc="T", lieu="1 mg",
+        thanh_phan=tuple(Component(f"Thuốc {i}", "1 Lọ", "L1", "01/01/2028") for i in range(4)),
+        luu_y=("[!]Sử dụng trong 24 giờ kể từ lúc pha", "[*]Bảo quản từ 2 - 8°C"),
+        hsd="10:00 02/01/2027",
+    )
+    ops = order_label_ops(GEO, lb)
+    assert bounds_ok(ops, GEO) == []
+    rules = sorted(op.y1_mm for op in ops if isinstance(op, Line))
+    notes_rule = rules[-1]
+    comp_y = [op.y_mm for op in ops if isinstance(op, Text) and op.text.startswith(("- ", "(Lô"))]
+    assert len(comp_y) == 8 and max(comp_y) < notes_rule

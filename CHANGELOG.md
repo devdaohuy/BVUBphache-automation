@@ -10,6 +10,10 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 - In qua driver Windows (GDI, pywin32 có sẵn theo pywinauto), chọn khổ giấy theo tên, chữ tiếng Việt có dấu.
 - Lệnh `--list-printers` (liệt kê máy in và khổ giấy) và `--print-test-label` (in một nhãn mẫu có khung và
   vạch thước 10 mm để đo, không có dữ liệu bệnh nhân), `--printer "Tên"` để thử máy khác.
+- Mẫu nhãn pha chế theo nhãn đang dùng ở phòng pha chế: đầu nhãn "PHÒNG PHA CHẾ", số và loại, mã vạch Code 128
+  của mã đơn; khoa, ngày pha; họ tên, mã BN, năm sinh; thuốc sử dụng và liều; thành phần pha chế (lô, hạn dùng);
+  lưu ý quan trọng và HSD. Phông mặc định Consolas. `--print-test-label` giờ in mẫu này với dữ liệu giả ghi rõ
+  "NHÃN IN THỬ"; nhãn đo cũ có khung và vạch thước chuyển sang `--print-test-label --calibration`.
 
 ## [0.2.1] - 2026-12-16
 

@@ -149,7 +149,8 @@ class LabelPrinterSection:
     # Dịch cả nhãn sang phải / xuống dưới (mm, âm = sang trái / lên trên) nếu in ra bị lệch.
     offset_x_mm: float = 0.0
     offset_y_mm: float = 0.0
-    font_name: str = "Arial"
+    # Phông chữ đơn cách giống nhãn đang dùng (có sẵn trong Windows).
+    font_name: str = "Consolas"
     copies: int = 1
 
 

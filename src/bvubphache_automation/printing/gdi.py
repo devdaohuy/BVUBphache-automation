@@ -6,11 +6,14 @@ không phụ thuộc ngôn ngữ lệnh riêng của máy.
 
 from __future__ import annotations
 
+import unicodedata
+
 import logging
 import sys
 from dataclasses import dataclass, field
 
-from .layout import DrawOp, LabelGeometry, Line, Rect, Text
+from .code128 import module_widths
+from .layout import Barcode, DrawOp, Fill, LabelGeometry, Line, Rect, Text
 
 log = logging.getLogger(__name__)
 
@@ -272,29 +275,55 @@ class _Painter:
         self._keep.append(pen)
         return pen
 
+    def barcode_bars(self, op: Barcode) -> list[tuple[int, int, int, int]]:
+        """Các vạch đen (trái, trên, phải, dưới) theo chấm máy in. Mỗi module là số chấm nguyên để quét được."""
+        widths = module_widths(op.data)
+        modules = sum(widths)
+        limit = round(op.max_width_mm / 25.4 * self.dpi_x)
+        module = max(1, limit // modules)
+        total = module * modules
+        x = self.x(op.x_mm)
+        if op.align == "center":
+            x -= total // 2
+        elif op.align == "right":
+            x -= total
+        top, bottom = self.y(op.y_mm), self.y(op.y_mm + op.h_mm)
+        bars = []
+        for i, w in enumerate(widths):
+            if i % 2 == 0:
+                bars.append((x, top, x + w * module, bottom))
+            x += w * module
+        return bars
+
     def draw(self, op: DrawOp) -> None:
         dc = self.dc
         if isinstance(op, Text):
+            text = unicodedata.normalize("NFC", op.text)  # dữ liệu từ web có thể là dấu tổ hợp
             size = op.size_pt
             font = self._font(size, op.bold)
             dc.SelectObject(font)
-            width = dc.GetTextExtent(op.text)[0]
+            width = dc.GetTextExtent(text)[0]
             limit = round(op.max_width_mm / 25.4 * self.dpi_x) if op.max_width_mm else 0
             while limit and width > limit and size > 5:
                 size -= 0.5
                 font = self._font(size, op.bold)
                 dc.SelectObject(font)
-                width = dc.GetTextExtent(op.text)[0]
+                width = dc.GetTextExtent(text)[0]
             x = self.x(op.x_mm)
             if op.align == "center":
                 x -= width // 2
             elif op.align == "right":
                 x -= width
-            dc.TextOut(x, self.y(op.y_mm), op.text)
+            dc.TextOut(x, self.y(op.y_mm), text)
         elif isinstance(op, Line):
             dc.SelectObject(self._pen(op.width_mm))
             dc.MoveTo((self.x(op.x1_mm), self.y(op.y1_mm)))
             dc.LineTo((self.x(op.x2_mm), self.y(op.y2_mm)))
+        elif isinstance(op, Fill):
+            dc.FillSolidRect((self.x(op.x_mm), self.y(op.y_mm), self.x(op.x_mm + op.w_mm), self.y(op.y_mm + op.h_mm)), 0)
+        elif isinstance(op, Barcode):
+            for left, top, right, bottom in self.barcode_bars(op):
+                dc.FillSolidRect((left, top, right, bottom), 0)
         elif isinstance(op, Rect):
             dc.SelectObject(self._pen(op.width_mm))
             x1, y1 = self.x(op.x_mm), self.y(op.y_mm)

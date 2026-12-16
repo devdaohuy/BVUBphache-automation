@@ -7,7 +7,8 @@ from datetime import datetime
 
 from .. import __version__
 from ..config import LabelPrinterSection
-from .layout import LabelGeometry, build_test_label
+from .layout import LabelGeometry, build_calibration_label
+from .order_label import order_label_ops, sample_label
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def list_printers_cmd() -> int:
     return 0
 
 
-def print_test_label_cmd(cfg: LabelPrinterSection, printer_override: str = "") -> int:
+def print_test_label_cmd(cfg: LabelPrinterSection, printer_override: str = "", calibration: bool = False) -> int:
     from .gdi import GdiLabelPrinter, PrinterError
 
     name = printer_override or cfg.printer_name
@@ -48,7 +49,11 @@ def print_test_label_cmd(cfg: LabelPrinterSection, printer_override: str = "") -
         _out("Chưa có tên máy in: điền [label_printer] printer_name trong config.toml hoặc dùng --printer \"Tên\".")
         return 2
     geo = LabelGeometry(cfg.width_mm, cfg.height_mm, cfg.margin_mm)
-    ops = build_test_label(geo, printer_name=name, app_version=__version__, now=datetime.now(), paper_name=cfg.paper_name)
+    now = datetime.now()
+    if calibration:
+        ops = build_calibration_label(geo, printer_name=name, app_version=__version__, now=now, paper_name=cfg.paper_name)
+    else:
+        ops = order_label_ops(geo, sample_label(now))
     printer = GdiLabelPrinter(name, cfg.paper_name, cfg.font_name, cfg.offset_x_mm, cfg.offset_y_mm)
     try:
         res = printer.print_label(ops, geo, "BVUBphache nhan in thu", copies=1)

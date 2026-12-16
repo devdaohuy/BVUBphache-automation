@@ -44,6 +44,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--print-test-label", action="store_true", help="in một nhãn mẫu theo [label_printer] rồi thoát"
     )
+    parser.add_argument(
+        "--calibration", action="store_true", help="với --print-test-label: in nhãn đo khổ (khung + thước) thay nhãn mẫu"
+    )
     parser.add_argument("--printer", default="", help="tên máy in dùng cho --print-test-label (thay cấu hình)")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
@@ -72,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
 
         code = list_printers_cmd() if args.list_printers else 0
         if args.print_test_label and code == 0:
-            code = print_test_label_cmd(cfg.label_printer, args.printer)
+            code = print_test_label_cmd(cfg.label_printer, args.printer, args.calibration)
         return code
 
     lock = InstanceLock(paths.data_dir / "app.lock")
