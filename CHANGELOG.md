@@ -4,6 +4,8 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+## [0.2.1] - 2026-12-16
+
 ### Thêm
 - Log chi tiết phần gửi lên worker, chuẩn bị cho báo Telegram: mỗi lần gọi worker ghi mã HTTP, thời gian,
   dung lượng gửi/nhận; mỗi file ghi các bước đọc file, gửi, worker nhận, trạng thái job, xong / lỗi / còn xử lý,
