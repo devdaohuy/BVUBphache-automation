@@ -99,11 +99,36 @@ class EhosExportSection:
     targets: tuple[ExportTarget, ...] = ()
 
 
+IMPORT_FORMATS = ("YEU_CAU_PHA", "DA_PHA")
+IMPORT_MODES = ("dry_run", "send")
+
+
+@dataclass(frozen=True)
+class WorkerImportSection:
+    enabled: bool = False
+    # "dry_run": chỉ đọc file và ghi log, không gửi. "send": gửi lên worker.
+    mode: str = "dry_run"
+    base_url: str = ""
+    agent_key_file: str = "data/agent_key.txt"
+    schedule: ScheduleConfig = field(
+        default_factory=lambda: ScheduleConfig(1, frozenset({1, 2, 3, 4, 5, 6}), time(7, 0), time(17, 30))
+    )
+    lot_rows: int = 50
+    request_timeout_seconds: float = 30
+    poll_timeout_seconds: float = 90
+    poll_interval_seconds: float = 3
+    keep_days: int = 30
+    max_failures_before_alert: int = 2
+    # key màn hình bên [ehos_export.targets] -> loại file trên worker
+    formats: tuple[tuple[str, str], ...] = (("yeu_cau", "YEU_CAU_PHA"), ("da_pha", "DA_PHA"))
+
+
 @dataclass(frozen=True)
 class Config:
     app: AppSection
     ehospital: EhospitalSection
     ehos_export: EhosExportSection
+    worker_import: WorkerImportSection = field(default_factory=WorkerImportSection)
     source_path: Path | None = None
 
 
@@ -196,6 +221,56 @@ def _parse_target(raw: Any, index: int) -> ExportTarget:
     return ExportTarget(key=key, name=name, file_prefix=prefix, file_ext=ext.lower(), steps=steps)
 
 
+def _parse_schedule(raw: dict, where: str, default: ScheduleConfig) -> ScheduleConfig:
+    interval = float(_get(raw, "interval_minutes", default.interval_minutes, (int, float), where))
+    if interval < 1:
+        raise ConfigError(f"{where}.interval_minutes: tối thiểu 1 phút")
+    days = _get(raw, "active_days", sorted(default.active_days), list, where)
+    if not days or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 7 for d in days):
+        raise ConfigError(f"{where}.active_days: danh sách số từ 1 (Thứ 2) đến 7 (Chủ nhật)")
+    active_from = _parse_time(raw.get("active_from", f"{default.active_from:%H:%M}"), f"{where}.active_from")
+    active_to = _parse_time(raw.get("active_to", f"{default.active_to:%H:%M}"), f"{where}.active_to")
+    if active_from >= active_to:
+        raise ConfigError(f"{where}: active_from phải sớm hơn active_to")
+    return ScheduleConfig(interval, frozenset(days), active_from, active_to)
+
+
+def _parse_worker_import(raw: dict) -> WorkerImportSection:
+    where = "worker_import"
+    default = WorkerImportSection()
+    mode = _get(raw, "mode", default.mode, str, where)
+    if mode not in IMPORT_MODES:
+        raise ConfigError(f"{where}.mode: dùng \"dry_run\" (chạy thử) hoặc \"send\" (gửi thật)")
+    base_url = _get(raw, "base_url", "", str, where).strip()
+    if base_url and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?(/[^\s]*)?", base_url):
+        raise ConfigError(f"{where}.base_url: phải là địa chỉ https://..., ví dụ \"https://ten-worker.workers.dev\"")
+    formats_raw = _get(raw, "formats", dict(default.formats), dict, where)
+    formats = []
+    for key, fmt in formats_raw.items():
+        if not re.fullmatch(r"[a-z0-9_]+", key):
+            raise ConfigError(f"{where}.formats: key {key!r} phải trùng key màn hình bên [ehos_export.targets]")
+        if fmt not in IMPORT_FORMATS:
+            raise ConfigError(f"{where}.formats.{key}: dùng \"YEU_CAU_PHA\" hoặc \"DA_PHA\"")
+        formats.append((key, fmt))
+    lot_rows = _get(raw, "lot_rows", default.lot_rows, int, where)
+    if not 1 <= lot_rows <= 500:
+        raise ConfigError(f"{where}.lot_rows: từ 1 đến 500")
+    return WorkerImportSection(
+        enabled=_get(raw, "enabled", default.enabled, bool, where),
+        mode=mode,
+        base_url=base_url,
+        agent_key_file=_get(raw, "agent_key_file", default.agent_key_file, str, where) or default.agent_key_file,
+        schedule=_parse_schedule(raw, where, default.schedule),
+        lot_rows=lot_rows,
+        request_timeout_seconds=float(_get(raw, "request_timeout_seconds", 30, (int, float), where)),
+        poll_timeout_seconds=float(_get(raw, "poll_timeout_seconds", 90, (int, float), where)),
+        poll_interval_seconds=max(0.5, float(_get(raw, "poll_interval_seconds", 3, (int, float), where))),
+        keep_days=_get(raw, "keep_days", default.keep_days, int, where),
+        max_failures_before_alert=max(1, _get(raw, "max_failures_before_alert", 2, int, where)),
+        formats=tuple(formats),
+    )
+
+
 def parse_config(data: dict, source_path: Path | None = None) -> Config:
     app_raw = _get(data, "app", {}, dict, "config")
     ehos_raw = _get(data, "ehospital", {}, dict, "config")
@@ -249,7 +324,10 @@ def parse_config(data: dict, source_path: Path | None = None) -> Config:
         skip_unchanged=_get(exp_raw, "skip_unchanged", True, bool, "ehos_export"),
         targets=targets,
     )
-    return Config(app=app, ehospital=ehospital, ehos_export=ehos_export, source_path=source_path)
+    worker_import = _parse_worker_import(_get(data, "worker_import", {}, dict, "config"))
+    return Config(
+        app=app, ehospital=ehospital, ehos_export=ehos_export, worker_import=worker_import, source_path=source_path
+    )
 
 
 def example_config_path() -> Path:

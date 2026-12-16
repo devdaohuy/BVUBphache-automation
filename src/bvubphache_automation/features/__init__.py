@@ -7,11 +7,13 @@ from ..core.feature import Feature
 from ..ehos.driver import PywinautoEhosDriver
 from ..paths import AppPaths
 from .ehos_export import AutoExportExcelEhos
+from .worker_import import WorkerImport
 
 
 def build_features(cfg: Config, paths: AppPaths) -> list[Feature]:
     ehos_driver = PywinautoEhosDriver(cfg.ehospital)  # một cửa sổ eHospital dùng chung
     return [
         AutoExportExcelEhos(cfg.ehos_export, paths.export_dir, driver_factory=lambda: ehos_driver),
-        # Sắp tới: gửi file lên worker BVUBphache, in nhãn tự động, online đơn eHospital.
+        WorkerImport(cfg.worker_import, cfg.ehos_export, paths.export_dir, paths.data_dir, paths.base_dir),
+        # Sắp tới: in nhãn tự động, online đơn eHospital.
     ]

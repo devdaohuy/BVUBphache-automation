@@ -79,6 +79,16 @@ steps = [
 Danh sách loại bước có ghi chú ngay trong `config.toml`. Sửa xong thì tắt app và mở lại.
 Nếu file cấu hình sai, app báo dòng sai và không chạy.
 
+## Tự import lên worker (đang làm, bản 0.2.0)
+
+Phần `[worker_import]` trong `config.toml`. Bật `enabled = true`, để `mode = "dry_run"` chạy thử trước:
+app đọc file xuất mới nhất và ghi vào log tên các cột nhận được, số dòng, không gửi gì.
+Chạy thử ổn thì điền `base_url` của worker, chép agent key vào `data/agent_key.txt` (một dòng, không đưa
+lên GitHub) và đổi `mode = "send"`.
+
+Chế độ gửi thật đang bị khóa (`SPEC_VERIFIED = False` trong `worker/ehos_rows.py`) cho tới khi cách đọc
+Excel và khóa chống trùng từng dòng được đối chiếu với trang Nhập liệu Excel của web.
+
 ## Cấu trúc mã nguồn
 
 ```
@@ -96,6 +106,9 @@ src/bvubphache_automation/
   ehos/driver.py      bấm FPT.eHospital bằng pywinauto (UIA), theo tên control
   features/           các chức năng (đăng ký trong features/__init__.py)
     ehos_export.py    Auto Export Excel Ehos
+    worker_import.py  Tự import lên worker
+  worker/client.py    gọi worker BVUBphache (agent key)
+  worker/ehos_rows.py đọc file Excel eHospital thành các dòng gửi worker
   ui/main_window.py   màn hình điều khiển (tkinter)
   resources/config.example.toml
 tools/ehos_inspector.py   công cụ dò control

@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 authors = [{ name = "Đào Quốc Huy" }]
 dependencies = [
     "pywinauto>=0.6.8; sys_platform == 'win32'",
+    "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]

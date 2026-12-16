@@ -2,6 +2,16 @@
 
 Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [Chưa phát hành]
+
+### Thêm
+- Chức năng 2 "Tự import lên worker": sau mỗi lần xuất, đọc file Yêu cầu pha / Đã pha mới nhất và gửi lên
+  worker BVUBphache bằng agent key. Worker tự bỏ dòng đã có. Ghi lịch sử vào `data/import-history.jsonl`
+  (chỉ tên file, số dòng, mã đơn mới), file đã gửi chuyển vào `exports/da-gui/<ngày>/`.
+- Hai chế độ: `dry_run` (chạy thử, chỉ đọc file và ghi log) và `send` (gửi thật). Đang khóa ở chạy thử cho tới
+  khi cách đọc Excel được đối chiếu với trang web, để khóa chống trùng giống hệt lúc DS import tay.
+- Cần thêm thư viện `openpyxl`.
+
 ## [0.1.1] - 2026-12-16
 
 ### Sửa
