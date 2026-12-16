@@ -4,6 +4,8 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+## [0.2.0] - 2026-12-16
+
 ### Thêm
 - Chức năng 2 "Tự import lên worker": sau mỗi lần xuất, đọc file Yêu cầu pha / Đã pha mới nhất và gửi lên
   worker BVUBphache bằng agent key. Worker tự bỏ dòng đã có. Ghi lịch sử vào `data/import-history.jsonl`
@@ -12,6 +14,9 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   khóa cả file, lô gom theo đơn. App gửi và DS import tay cùng một file thì worker nhận ra, không tạo trùng.
 - Hai chế độ: `dry_run` (chạy thử, chỉ đọc file và ghi log) và `send` (gửi thật). Mặc định tắt và chạy thử.
 - Cần thêm thư viện `openpyxl`.
+- Đọc agent key từ `data/agent_key.txt` chịu được BOM, dấu nháy, lỡ chép cả `EHOSPITAL_AGENT_KEY=`.
+- Đã chạy thử trên máy Q9BH1 với worker bản thử (staging): 414 dòng Yêu cầu pha và 513 dòng Đã pha nhận đủ,
+  gửi lại lần hai worker báo đã nhập, không tạo trùng.
 
 ## [0.1.2] - 2026-12-16
 
