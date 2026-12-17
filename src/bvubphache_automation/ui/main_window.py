@@ -1,4 +1,7 @@
-"""Màn hình điều khiển chính (tkinter, có sẵn trong Python, không cần cài thêm)."""
+"""Màn hình điều khiển chính: sidebar bên trái, các trang bên phải.
+
+Dùng tkinter (có sẵn trong Python) với theme Sun Valley (sv-ttk, MIT) cho giống Windows 11.
+"""
 
 from __future__ import annotations
 
@@ -8,30 +11,31 @@ import socket
 import subprocess
 import sys
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
 from .. import APP_NAME, __version__
-from ..core.feature import Status
+from ..config import Config
 from ..core.runner import FeatureView, JobRunner
 from ..logs import MemoryLogHandler
 from ..paths import AppPaths
+from ..settings import SettingsStore
+from ..userlog import UserLogEntry, UserLogHandler
+from . import theme, viewmodel
+from .pages import DevLogPage, OverviewPage, Page, SettingsPage, UserLogPage
+from .widgets import Pill, SidebarItem
 
 log = logging.getLogger(__name__)
 
 REFRESH_MS = 1000
-MAX_LOG_LINES = 1500
+USER_ENTRIES_KEEP = 1000
 
-STATUS_COLORS = {
-    Status.OK: "#1b7f3b",
-    Status.RUNNING: "#1f5fbf",
-    Status.ERROR: "#c0392b",
-    Status.ALERT: "#c0392b",
-    Status.NOT_CONFIGURED: "#b9770e",
-    Status.DISABLED: "#7f8c8d",
-    Status.IDLE: "#333333",
-}
+NAV = (
+    ("overview", "home", "Tổng quan", OverviewPage),
+    ("log", "log", "Nhật ký", UserLogPage),
+    ("settings", "settings", "Cài đặt", SettingsPage),
+    ("dev", "code", "Kỹ thuật", DevLogPage),
+)
 
 
 def open_path(path: Path) -> None:
@@ -47,14 +51,6 @@ def open_path(path: Path) -> None:
         messagebox.showerror(APP_NAME, f"Không mở được {path}:\n{exc}")
 
 
-def fmt_dt(dt: datetime | None) -> str:
-    if dt is None:
-        return "-"
-    if dt.date() == datetime.now().date():
-        return f"{dt:%H:%M:%S}"
-    return f"{dt:%d/%m %H:%M}"
-
-
 class MainWindow:
     def __init__(
         self,
@@ -64,36 +60,89 @@ class MainWindow:
         activity_log: MemoryLogHandler | None = None,
         status_window: str = "off",
         status_window_only_running: bool = True,
+        user_log: UserLogHandler | None = None,
+        settings: SettingsStore | None = None,
+        config: Config | None = None,
     ):
         self.runner = runner
         self.memory_log = memory_log
         self.activity_log = activity_log
+        self.user_log = user_log
+        self.settings = settings
+        self.config = config
         self.paths = paths
-        self._last_seq = 0
+        self.printer_enabled = bool(config and config.label_printer.enabled)
+        self.views: list[FeatureView] = []
+        self.user_entries: list[UserLogEntry] = []
+        self._user_seq = 0
         self._status_window_pos = status_window
         self._status_window_only_running = status_window_only_running
         self.status_window = None
 
         self.root = tk.Tk()
         self.root.title(f"{APP_NAME} v{__version__}")
-        self.root.geometry("1050x640")
-        self.root.minsize(820, 480)
+        self.root.geometry("1180x760")
+        self.root.minsize(960, 600)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.theme_name, self.fonts = theme.apply_theme(self.root)
 
-        style = ttk.Style(self.root)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Title.TLabel", font=("Segoe UI", 14, "bold"))
-        style.configure("State.TLabel", font=("Segoe UI", 11, "bold"))
-        style.configure("Treeview", rowheight=26, font=("Segoe UI", 10))
-        style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
-
-        self._build_header()
-        self._build_features()
-        self._build_log()
-        self._build_statusbar()
+        self._collect()
+        self._build()
         self._build_status_window()
+        self.show("overview")
         self._refresh()
+
+    # ------------------------------------------------------------ bố cục
+    def _build(self) -> None:
+        f = self.fonts
+        side = tk.Frame(self.root, bg=theme.SIDEBAR_BG, width=228)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Frame(self.root, bg=theme.BORDER, width=1).pack(side="left", fill="y")
+
+        brand = tk.Frame(side, bg=theme.SIDEBAR_BG)
+        brand.pack(fill="x", padx=18, pady=(20, 18))
+        logo = tk.Label(brand, text="Rx", font=f.brand, fg="#ffffff", bg=theme.ACCENT, width=3, pady=4)
+        logo.pack(side="left")
+        names = tk.Frame(brand, bg=theme.SIDEBAR_BG)
+        names.pack(side="left", padx=10)
+        tk.Label(names, text="Pha chế BVUB", font=f.brand, bg=theme.SIDEBAR_BG, fg=theme.TEXT).pack(anchor="w")
+        tk.Label(names, text="Tự động hóa", font=f.small, bg=theme.SIDEBAR_BG, fg=theme.MUTED).pack(anchor="w")
+
+        self.nav_items: dict[str, SidebarItem] = {}
+        for key, icon_name, label, _cls in NAV:
+            if key == "dev":
+                tk.Label(side, text="DÀNH CHO NGƯỜI PHÁT TRIỂN", font=f.caption, bg=theme.SIDEBAR_BG, fg=theme.MUTED).pack(
+                    anchor="w", padx=22, pady=(18, 4)
+                )
+            item = SidebarItem(side, f, theme.icon(f, icon_name), label, lambda k=key: self.show(k))
+            item.pack(fill="x", padx=8, pady=1)
+            self.nav_items[key] = item
+
+        foot = tk.Frame(side, bg=theme.SIDEBAR_BG)
+        foot.pack(side="bottom", fill="x", padx=18, pady=16)
+        self.side_pill = Pill(foot, f)
+        self.side_pill.pack(anchor="w")
+        tk.Label(
+            foot, text=f"{socket.gethostname()}\nphiên bản {__version__}", font=f.caption, justify="left",
+            bg=theme.SIDEBAR_BG, fg=theme.MUTED,
+        ).pack(anchor="w", pady=(8, 0))
+
+        self.content = ttk.Frame(self.root)
+        self.content.pack(side="left", fill="both", expand=True)
+        self.pages: dict[str, Page] = {key: cls(self.content, self) for key, _i, _l, cls in NAV}
+        self.current = ""
+
+    def show(self, key: str) -> None:
+        if key == self.current:
+            return
+        if self.current:
+            self.pages[self.current].pack_forget()
+        self.current = key
+        self.pages[key].pack(fill="both", expand=True)
+        for k, item in self.nav_items.items():
+            item.set_active(k == key)
+        self._refresh_page()
 
     def _build_status_window(self) -> None:
         if self._status_window_pos == "off" or self.activity_log is None:
@@ -106,195 +155,82 @@ class MainWindow:
             log.exception("Không mở được cửa sổ trạng thái nhỏ")
             self.status_window = None
 
-    # ------------------------------------------------------------ bố cục
+    # ------------------------------------------------------------ dùng chung cho các trang
+    open_path = staticmethod(open_path)
 
-    def _build_header(self) -> None:
-        bar = ttk.Frame(self.root, padding=(10, 8))
-        bar.pack(fill="x")
-        ttk.Label(bar, text=f"{APP_NAME}", style="Title.TLabel").pack(side="left")
-        ttk.Label(bar, text=f"  phiên bản {__version__}").pack(side="left")
+    def scan_khoa(self) -> tuple[list[str], list[str]]:
+        from ..khoa_scan import scan_khoa
 
-        self.btn_pause = ttk.Button(bar, text="Tạm dừng", command=self.runner.pause)
-        self.btn_pause.pack(side="right", padx=4)
-        self.btn_resume = ttk.Button(bar, text="Chạy theo lịch", command=self.runner.resume)
-        self.btn_resume.pack(side="right", padx=4)
-        self.lbl_state = ttk.Label(bar, text="", style="State.TLabel")
-        self.lbl_state.pack(side="right", padx=12)
+        if self.config is None:
+            return [], ["không có cấu hình"]
+        return scan_khoa(self.paths.export_dir, self.config.ehos_export, self.config.worker_import)
 
-    def _build_features(self) -> None:
-        box = ttk.LabelFrame(self.root, text="Chức năng", padding=8)
-        box.pack(fill="x", padx=10)
+    def close_after(self, ms: int) -> None:
+        """Lần lượt mở từng trang rồi tự tắt sau ms mili giây (dùng khi kiểm tra bản đóng gói).
 
-        columns = ("name", "enabled", "status", "last_run", "next_run", "message")
-        self.tree = ttk.Treeview(box, columns=columns, show="headings", height=4, selectmode="browse")
-        headings = {
-            "name": ("Chức năng", 190),
-            "enabled": ("Bật", 50),
-            "status": ("Trạng thái", 120),
-            "last_run": ("Lần chạy gần nhất", 130),
-            "next_run": ("Lần chạy tới", 110),
-            "message": ("Kết quả", 420),
-        }
-        for col, (text, width) in headings.items():
-            self.tree.heading(col, text=text)
-            self.tree.column(col, width=width, anchor="w", stretch=(col == "message"))
-        for status, color in STATUS_COLORS.items():
-            self.tree.tag_configure(status.name, foreground=color)
-        self.tree.pack(fill="x")
-        self.tree.bind("<<TreeviewSelect>>", lambda _e: self._update_detail())
+        Trang nào lỗi thì ghi Traceback vào log để bước kiểm tra trên GitHub Actions báo hỏng.
+        """
+        keys = list(self.pages)
+        step = max(200, ms // (len(keys) + 1))
 
-        actions = ttk.Frame(box, padding=(0, 6, 0, 0))
-        actions.pack(fill="x")
-        ttk.Button(actions, text="Chạy ngay", command=self._run_selected).pack(side="left")
-        ttk.Button(actions, text="Bật / Tắt", command=self._toggle_selected).pack(side="left", padx=6)
-        ttk.Button(actions, text="Mở thư mục file xuất", command=lambda: open_path(self.paths.export_dir)).pack(
-            side="left", padx=6
-        )
-        self.lbl_detail = ttk.Label(actions, text="", foreground="#555555")
-        self.lbl_detail.pack(side="left", padx=12)
+        def visit(i: int) -> None:
+            if i >= len(keys):
+                self.show(keys[0])
+                self.root.after(step, self.root.destroy)
+                return
+            try:
+                self.show(keys[i])
+                self.pages[keys[i]].refresh()
+                log.info("Kiểm tra giao diện: trang %s mở được", keys[i])
+            except Exception:  # noqa: BLE001 - ghi lại để CI báo lỗi
+                log.exception("Kiểm tra giao diện: trang %s lỗi", keys[i])
+            self.root.after(step, lambda: visit(i + 1))
 
-    def _build_log(self) -> None:
-        box = ttk.LabelFrame(self.root, text="Nhật ký", padding=8)
-        box.pack(fill="both", expand=True, padx=10, pady=8)
-
-        top = ttk.Frame(box)
-        top.pack(fill="x")
-        self.only_errors = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="Chỉ hiện cảnh báo và lỗi", variable=self.only_errors, command=self._reload_log).pack(
-            side="left"
-        )
-        ttk.Button(top, text="Mở thư mục log", command=lambda: open_path(self.paths.log_dir)).pack(side="right")
-        ttk.Button(top, text="Mở file cấu hình", command=lambda: open_path(self.paths.config_file)).pack(
-            side="right", padx=6
-        )
-
-        frame = ttk.Frame(box)
-        frame.pack(fill="both", expand=True, pady=(6, 0))
-        self.log_text = tk.Text(frame, wrap="none", height=12, font=("Consolas", 9), state="disabled")
-        yscroll = ttk.Scrollbar(frame, orient="vertical", command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=yscroll.set)
-        yscroll.pack(side="right", fill="y")
-        self.log_text.pack(side="left", fill="both", expand=True)
-        self.log_text.tag_configure("WARNING", foreground="#b9770e")
-        self.log_text.tag_configure("ERROR", foreground="#c0392b")
-        self.log_text.tag_configure("CRITICAL", foreground="#c0392b")
-
-    def _build_statusbar(self) -> None:
-        bar = ttk.Frame(self.root, padding=(10, 2, 10, 6))
-        bar.pack(fill="x")
-        text = f"Máy: {socket.gethostname()}    Cấu hình: {self.paths.config_file}    File xuất: {self.paths.export_dir}"
-        ttk.Label(bar, text=text, foreground="#666666").pack(side="left")
-
-    # ------------------------------------------------------------ hành động
-
-    def _selected_key(self) -> str | None:
-        sel = self.tree.selection()
-        return sel[0] if sel else None
-
-    def _run_selected(self) -> None:
-        key = self._selected_key()
-        if key is None:
-            messagebox.showinfo(APP_NAME, "Chọn một chức năng trong bảng trước.")
-            return
-        self.runner.run_now(key)
-
-    def _toggle_selected(self) -> None:
-        key = self._selected_key()
-        if key is None:
-            messagebox.showinfo(APP_NAME, "Chọn một chức năng trong bảng trước.")
-            return
-        view = next(v for v in self.runner.snapshot() if v.key == key)
-        self.runner.set_enabled(key, not view.enabled)
+        self.root.after(step, lambda: visit(0))
 
     def _on_close(self) -> None:
         if messagebox.askyesno(
-            APP_NAME, "Tắt app thì máy sẽ ngừng tự động xuất Excel và các việc khác.\nTắt hẳn app?", icon="warning"
+            APP_NAME, "Tắt app thì máy sẽ ngừng tự động lấy file eHospital và các việc khác.\nTắt hẳn app?", icon="warning"
         ):
             self.root.destroy()
 
     # ------------------------------------------------------------ cập nhật
+    def _collect(self) -> None:
+        self.views = self.runner.snapshot()
+        if self.user_log is not None:
+            new = self.user_log.since(self._user_seq)
+            if new:
+                self._user_seq = new[-1].seq
+                self.user_entries.extend(new)
+                del self.user_entries[:-USER_ENTRIES_KEEP]
 
     def _refresh(self) -> None:
         try:
-            self._refresh_state()
-            self._refresh_features()
-            self._append_log(self.memory_log.since(self._last_seq))
+            self._collect()
+            text, tone = viewmodel.overall_state(self.views, self.runner.paused)
+            self.side_pill.set(text, tone)
+            self._refresh_page()
         except Exception:  # noqa: BLE001 - không để lỗi hiển thị làm treo app
             log.exception("Lỗi cập nhật màn hình")
         self._refresh_status_window()
         self.root.after(REFRESH_MS, self._refresh)
 
+    def _refresh_page(self) -> None:
+        if self.current:
+            self.pages[self.current].refresh()
+        # Trang Kỹ thuật luôn đọc log để không bỏ sót dòng khi đang ở trang khác.
+        if self.current != "dev":
+            self.pages["dev"].refresh()
+
     def _refresh_status_window(self) -> None:
         if self.status_window is None or self.activity_log is None:
             return
         try:
-            views = list(getattr(self, "_views", {}).values())
-            self.status_window.refresh(views, self.runner.paused, self.activity_log.since(0))
+            self.status_window.refresh(self.views, self.runner.paused, self.activity_log.since(0))
         except Exception:  # noqa: BLE001 - lỗi cửa sổ phụ: tắt nó đi, không làm phiền màn hình chính
             log.exception("Lỗi cửa sổ trạng thái nhỏ, đã tắt cửa sổ này")
             self.status_window.destroy()
             self.status_window = None
-
-    def _refresh_state(self) -> None:
-        if self.runner.paused:
-            self.lbl_state.configure(text="ĐANG TẠM DỪNG", foreground="#b9770e")
-            self.btn_pause.state(["disabled"])
-            self.btn_resume.state(["!disabled"])
-        else:
-            self.lbl_state.configure(text="ĐANG CHẠY THEO LỊCH", foreground="#1b7f3b")
-            self.btn_pause.state(["!disabled"])
-            self.btn_resume.state(["disabled"])
-
-    def _refresh_features(self) -> None:
-        self._views: dict[str, FeatureView] = {}
-        for v in self.runner.snapshot():
-            self._views[v.key] = v
-            values = (
-                v.name,
-                "Có" if v.enabled else "Không",
-                v.status.value + (f" ({v.consecutive_failures})" if v.consecutive_failures > 1 else ""),
-                fmt_dt(v.last_run),
-                fmt_dt(v.next_run),
-                v.last_message,
-            )
-            if self.tree.exists(v.key):
-                self.tree.item(v.key, values=values, tags=(v.status.name,))
-            else:
-                self.tree.insert("", "end", iid=v.key, values=values, tags=(v.status.name,))
-        if not self.tree.selection() and self._views:
-            self.tree.selection_set(next(iter(self._views)))
-        self._update_detail()
-
-    def _update_detail(self) -> None:
-        key = self._selected_key()
-        v = getattr(self, "_views", {}).get(key) if key else None
-        if v is None:
-            self.lbl_detail.configure(text="")
-            return
-        duration = f", lần trước mất {v.last_duration:.1f} giây" if v.last_duration is not None else ""
-        self.lbl_detail.configure(text=f"Lịch: {v.schedule_text}{duration}")
-
-    def _append_log(self, entries) -> None:
-        if not entries:
-            return
-        self._last_seq = entries[-1].seq
-        self.log_text.configure(state="normal")
-        for e in entries:
-            if self.only_errors.get() and e.level < logging.WARNING:
-                continue
-            self.log_text.insert("end", e.text + "\n", logging.getLevelName(e.level))
-        lines = int(self.log_text.index("end-1c").split(".")[0])
-        if lines > MAX_LOG_LINES:
-            self.log_text.delete("1.0", f"{lines - MAX_LOG_LINES}.0")
-        self.log_text.see("end")
-        self.log_text.configure(state="disabled")
-
-    def _reload_log(self) -> None:
-        self.log_text.configure(state="normal")
-        self.log_text.delete("1.0", "end")
-        self.log_text.configure(state="disabled")
-        self._last_seq = 0
-        self._append_log(self.memory_log.since(0))
 
     def run(self) -> None:
         self.root.mainloop()

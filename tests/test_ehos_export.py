@@ -75,6 +75,9 @@ def test_fails_after_retries(tmp_path):
     feat, driver = make(tmp_path, [target("yeu_cau", "YeuCau")], ["fail", "fail"])
     res = feat.run()
     assert not res.ok and "không thấy control" in res.message and driver.recovered == 2
+    # Nhật ký dược sĩ: bước lỗi và lời dễ hiểu
+    assert res.failed_step.startswith("yeu_cau - bước 1/1") or "bước 1/1" in res.failed_step
+    assert res.summary and res.advice
 
 
 def test_bad_file_moved_aside(tmp_path):

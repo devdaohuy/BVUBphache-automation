@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterable
 
+from .. import userlog
 from ..state import StateStore
 from .feature import Feature, FeatureResult, Status
 
@@ -33,6 +34,12 @@ class FeatureView:
     next_run: datetime | None
     consecutive_failures: int
     schedule_text: str
+    display_name: str = ""  # tên dễ hiểu cho dược sĩ
+    last_summary: str = ""  # kết quả lần trước bằng lời dễ hiểu
+
+    @property
+    def title(self) -> str:
+        return self.display_name or self.name
 
 
 @dataclass
@@ -42,6 +49,7 @@ class _Runtime:
     last_message: str = ""
     last_duration: float | None = None
     consecutive_failures: int = 0
+    last_summary: str = ""
 
 
 class JobRunner:
@@ -73,6 +81,7 @@ class JobRunner:
                 saved = state.get(key)
                 rt.last_run = _parse_dt(saved.get("last_run"))
                 rt.last_message = str(saved.get("last_message", ""))
+                rt.last_summary = str(saved.get("last_summary", "") or rt.last_message)
                 rt.consecutive_failures = int(saved.get("consecutive_failures", 0) or 0)
                 if "enabled" in saved:
                     f.enabled = bool(saved["enabled"])
@@ -105,12 +114,14 @@ class JobRunner:
             if not self._paused:
                 self._paused = True
                 log.info("Đã tạm dừng chạy theo lịch")
+                userlog.user_event(userlog.INFO, "Đã tạm dừng: app không tự chạy theo lịch nữa")
 
     def resume(self) -> None:
         with self._lock:
             if self._paused:
                 self._paused = False
                 log.info("Tiếp tục chạy theo lịch")
+                userlog.user_event(userlog.INFO, "Đã bật lại: app tự chạy theo lịch")
         self._wake.set()
 
     def run_now(self, key: str) -> None:
@@ -120,6 +131,7 @@ class JobRunner:
             if key not in self._manual:
                 self._manual.append(key)
         log.info("Đã xếp hàng chạy ngay: %s", self._features[key].name)
+        userlog.user_event(userlog.INFO, f"Đã bấm Chạy ngay: {self._features[key].display_name}")
         self._wake.set()
 
     def set_enabled(self, key: str, enabled: bool) -> None:
@@ -132,6 +144,7 @@ class JobRunner:
         if self._state is not None:
             self._state.update(key, enabled=enabled)
         log.info("%s chức năng: %s", "Bật" if enabled else "Tắt", f.name)
+        userlog.user_event(userlog.INFO, f"Đã {'bật' if enabled else 'tắt'} chức năng: {f.display_name}")
         self._wake.set()
 
     def snapshot(self) -> list[FeatureView]:
@@ -152,6 +165,8 @@ class JobRunner:
                         next_run=self._next_run_locked(f, rt, now),
                         consecutive_failures=rt.consecutive_failures,
                         schedule_text=f.schedule.describe(),
+                        display_name=f.display_name,
+                        last_summary=rt.last_summary,
                     )
                 )
         return views
@@ -214,6 +229,7 @@ class JobRunner:
         with self._lock:
             rt.last_run = started
             rt.last_message = result.message
+            rt.last_summary = result.summary or result.message
             rt.last_duration = duration
             if result.not_configured:
                 rt.status = Status.NOT_CONFIGURED
@@ -237,14 +253,45 @@ class JobRunner:
         else:
             log.error("%s lỗi: %s", f.name, result.message)
 
+        self._tell_user(f, result, status, failures, previous_status)
+
         if self._state is not None:
             self._state.update(
                 key,
                 last_run=started.isoformat(timespec="seconds"),
                 last_message=result.message,
+                last_summary=result.summary or result.message,
                 last_ok=result.ok,
                 consecutive_failures=failures,
             )
+
+    @staticmethod
+    def _tell_user(f: Feature, result: FeatureResult, status: Status, failures: int, previous: Status) -> None:
+        """Ghi kết quả lần chạy vào nhật ký dược sĩ, bằng lời dễ hiểu."""
+        name = f.display_name
+        try:
+            if result.not_configured:
+                if previous != Status.NOT_CONFIGURED:
+                    userlog.user_event(
+                        userlog.WARN,
+                        f"{name}: chưa cài đặt xong, chưa chạy được",
+                        advice=result.advice or "Báo người phụ trách app.",
+                        feature=name,
+                    )
+                return
+            if result.ok:
+                if not result.quiet:
+                    userlog.user_event(userlog.OK, f"{name}: {result.summary or result.message}", feature=name)
+                return
+            reason, advice = userlog.explain_error(result.message)
+            title = f"{name} bị lỗi: {result.summary or reason}"
+            if status == Status.ALERT:
+                title += f" (lỗi {failures} lần liên tiếp)"
+            userlog.user_event(
+                userlog.ERROR, title, step=result.failed_step, advice=result.advice or advice, feature=name
+            )
+        except Exception:  # noqa: BLE001 - nhật ký lỗi không được làm hỏng bộ chạy
+            log.exception("Không ghi được nhật ký dược sĩ")
 
 
 def _parse_dt(value: object) -> datetime | None:

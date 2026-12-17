@@ -45,6 +45,18 @@ jobs:
           # Chỉ kiểm tra app khởi động được; chức năng có chạy hay không còn tùy khung giờ trong lịch.
           if ($log -notmatch "khởi động" -or $log -notmatch "Bộ chạy khởi động" -or $log -match "Traceback") { throw "App không chạy được" }
           Remove-Item -Recurse -Force "$dir\logs", "$dir\data", "$dir\exports" -ErrorAction SilentlyContinue
+      - name: Mở thử màn hình của file .exe
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem dist -Directory -Filter "BVUBphache-automation-v*").FullName
+          # --ui-smoke-test: mở cửa sổ chính (theme, sidebar, các trang) 5 giây rồi tự tắt.
+          $p = Start-Process "$dir\BVUBphache-automation.exe" -ArgumentList "--ui-smoke-test" -WorkingDirectory $dir -PassThru
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw "Màn hình không tự tắt" }
+          $log = Get-Content "$dir\logs\app-*.log" -Raw -Encoding UTF8
+          Write-Host $log
+          if ($log -notmatch "Kiểm tra giao diện: mở được màn hình" -or $log -match "Traceback") { throw "Màn hình không mở được" }
+          if ($log -notmatch "Sun Valley") { throw "Không nạp được giao diện Sun Valley (thiếu sv_ttk trong bản đóng gói)" }
+          Remove-Item -Recurse -Force "$dir\logs", "$dir\data", "$dir\exports" -ErrorAction SilentlyContinue
       - name: Tải file đóng gói lên (Artifacts)
         uses: actions/upload-artifact@v4
         with:

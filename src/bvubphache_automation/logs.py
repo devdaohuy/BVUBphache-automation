@@ -1,4 +1,9 @@
-"""Ghi log: mỗi ngày một file + giữ log gần nhất trong bộ nhớ cho màn hình điều khiển."""
+"""Ghi log: mỗi ngày một file + giữ log gần nhất trong bộ nhớ cho màn hình điều khiển.
+
+Hai loại log:
+  - log kỹ thuật cho người phát triển: logs/app-YYYY-MM-DD.log, trang "Kỹ thuật" của app;
+  - nhật ký dược sĩ (dễ đọc, xem userlog.py): logs/nhat-ky-YYYY-MM-DD.log, trang "Nhật ký" của app.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +13,8 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+from .userlog import USER_FILE_PREFIX, UserEventFormatter, UserLogHandler, has_user_event
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -77,14 +84,23 @@ class MemoryLogHandler(logging.Handler):
             return [e for e in self._entries if e.seq > seq]
 
 
-def cleanup_old_logs(log_dir: Path, keep_days: int, today: date | None = None) -> int:
+def cleanup_old_logs(
+    log_dir: Path, keep_days: int, today: date | None = None, prefixes: tuple[str, ...] = (FILE_PREFIX,)
+) -> int:
     if keep_days <= 0 or not log_dir.exists():
         return 0
     cutoff = (today or date.today()) - timedelta(days=keep_days)
     removed = 0
-    for f in log_dir.glob(f"{FILE_PREFIX}-*.log"):
+    for prefix in prefixes:
+        removed += _cleanup_prefix(log_dir, prefix, cutoff)
+    return removed
+
+
+def _cleanup_prefix(log_dir: Path, prefix: str, cutoff: date) -> int:
+    removed = 0
+    for f in log_dir.glob(f"{prefix}-*.log"):
         try:
-            day = datetime.strptime(f.stem[len(FILE_PREFIX) + 1 :], "%Y-%m-%d").date()
+            day = datetime.strptime(f.stem[len(prefix) + 1 :], "%Y-%m-%d").date()
         except ValueError:
             continue
         if day < cutoff:
@@ -113,8 +129,9 @@ def make_activity_handler(capacity: int = 200) -> MemoryLogHandler:
 
 @dataclass(frozen=True)
 class LogHandles:
-    memory: MemoryLogHandler  # nhật ký cho màn hình điều khiển (theo log_level)
+    memory: MemoryLogHandler  # log kỹ thuật cho trang "Kỹ thuật" (theo log_level)
     activity: MemoryLogHandler  # tiến độ cho cửa sổ trạng thái nhỏ (luôn có DEBUG)
+    user: UserLogHandler  # nhật ký dược sĩ cho trang "Nhật ký"
 
 
 def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> LogHandles:
@@ -137,9 +154,18 @@ def setup_logging(log_dir: Path, level: str = "INFO", keep_days: int = 30) -> Lo
     activity = make_activity_handler()
     root.addHandler(activity)
 
+    # Nhật ký dược sĩ: luôn ghi, không phụ thuộc log_level.
+    user = UserLogHandler()
+    root.addHandler(user)
+    user_file = DailyFileHandler(log_dir, prefix=USER_FILE_PREFIX)
+    user_file.setLevel(logging.DEBUG)
+    user_file.addFilter(has_user_event)
+    user_file.setFormatter(UserEventFormatter())
+    root.addHandler(user_file)
+
     # Bớt log rác của thư viện bấm giao diện.
     for noisy in ("comtypes", "pywinauto"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    cleanup_old_logs(log_dir, keep_days)
-    return LogHandles(memory=memory, activity=activity)
+    cleanup_old_logs(log_dir, keep_days, prefixes=(FILE_PREFIX, USER_FILE_PREFIX))
+    return LogHandles(memory=memory, activity=activity, user=user)

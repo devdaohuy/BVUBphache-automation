@@ -98,6 +98,22 @@ của `config.toml`: `"top-right"`, `"bottom-right"`, `"top-left"`, `"bottom-lef
 Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần chạy tới HH:MM**, **TẠM DỪNG**) thì đặt
 `status_window_only_running = false`.
 
+## Màn hình chính (từ bản 0.4.0)
+
+Theme Sun Valley kiểu Windows 11 ([sv-ttk](https://github.com/rdbende/Sun-Valley-ttk-theme), giấy phép MIT).
+Sidebar bên trái có bốn trang:
+
+- **Tổng quan**: trạng thái, lần chạy tới, số lỗi hôm nay, số khoa in tự động; mỗi chức năng một thẻ có nút
+  Chạy ngay và công tắc Bật; vài việc gần đây. Nút Tạm dừng / Chạy theo lịch ở góc trên.
+- **Nhật ký**: dành cho dược sĩ, lời dễ đọc. Lỗi ghi rõ bước nào lỗi và cách xử lý. Cũng ghi ra file
+  `logs/nhat-ky-<ngày>.log`.
+- **Cài đặt**: in nhãn tự động theo khoa. Bật khoa nào thì đơn của khoa đó app tự in nhãn (khi phần in thật xong,
+  giai đoạn 4, và `[label_printer] enabled = true`); khoa tắt thì DS tự in trên app web. Danh sách khoa app tự lấy
+  từ cột Khoa của file eHospital mỗi lần đọc file, bấm "Quét khoa từ file eHospital" để lấy ngay, hoặc thêm tay
+  (tên phải viết giống eHospital). Khoa mới mặc định tắt. Lưu ở `data/settings.json` (không nằm trong file .zip
+  nên cài bản mới đè lên vẫn giữ).
+- **Kỹ thuật**: log chi tiết cho người phát triển, như file `logs/app-<ngày>.log`.
+
 ## Tự import lên worker (từ bản 0.2.0)
 
 Phần `[worker_import]` trong `config.toml`. Bật `enabled = true`, để `mode = "dry_run"` chạy thử trước:
@@ -121,7 +137,10 @@ src/bvubphache_automation/
   main.py             khởi động app
   config.py           đọc và kiểm tra config.toml
   paths.py            thư mục cạnh file .exe
-  logs.py             log theo ngày + log cho màn hình
+  logs.py             log kỹ thuật theo ngày + nhật ký dược sĩ + log cho màn hình
+  userlog.py          nhật ký dược sĩ: loại, bước lỗi, cách xử lý, đổi lỗi kỹ thuật ra lời dễ hiểu
+  settings.py         cài đặt người dùng (data/settings.json): in nhãn tự động theo khoa
+  khoa_scan.py        lấy danh sách khoa từ file eHospital mới nhất
   state.py            lưu trạng thái lần chạy
   instance_lock.py    chỉ một app chạy cùng lúc
   fileutils.py        đặt tên, chờ ghi xong, kiểm tra file Excel, dọn file cũ
@@ -134,7 +153,11 @@ src/bvubphache_automation/
     worker_import.py  Tự import lên worker
   worker/client.py    gọi worker BVUBphache (agent key)
   worker/ehos_rows.py đọc file Excel eHospital thành các dòng gửi worker
-  ui/main_window.py   màn hình điều khiển (tkinter)
+  ui/main_window.py   cửa sổ chính: sidebar, chuyển trang, cập nhật mỗi giây
+  ui/pages.py         các trang Tổng quan, Nhật ký, Cài đặt, Kỹ thuật
+  ui/theme.py         theme Sun Valley, màu, phông chữ
+  ui/widgets.py       thẻ, nhãn trạng thái, mục sidebar
+  ui/viewmodel.py     chữ và số hiển thị (không cần tkinter, có test)
   resources/config.example.toml
 tools/ehos_inspector.py   công cụ dò control
 scripts/build.ps1         đóng gói .exe

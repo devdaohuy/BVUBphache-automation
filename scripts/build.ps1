@@ -20,6 +20,7 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed `
     --add-data "src/bvubphache_automation/resources;bvubphache_automation/resources" `
     --collect-submodules pywinauto `
     --collect-submodules comtypes `
+    --collect-data sv_ttk `
     --hidden-import win32print `
     --hidden-import win32ui `
     --hidden-import win32gui `

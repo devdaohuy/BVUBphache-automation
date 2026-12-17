@@ -15,7 +15,9 @@ from .features import build_features
 from .instance_lock import AlreadyRunningError, InstanceLock
 from .logs import setup_logging
 from .paths import AppPaths, app_base_dir
+from .settings import SettingsStore
 from .state import StateStore
+from .userlog import INFO, user_event
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--calibration", action="store_true", help="với --print-test-label: in nhãn đo khổ (khung + thước) thay nhãn mẫu"
     )
     parser.add_argument("--printer", default="", help="tên máy in dùng cho --print-test-label (thay cấu hình)")
+    parser.add_argument(
+        "--ui-smoke-test", action="store_true", help="mở màn hình vài giây rồi tự tắt (kiểm tra bản đóng gói)"
+    )
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
 
@@ -87,7 +92,9 @@ def main(argv: list[str] | None = None) -> int:
 
     log.info("===== %s v%s khởi động =====", APP_NAME, __version__)
     log.info("Cấu hình: %s", config_file)
-    runner = JobRunner(build_features(cfg, paths), StateStore(paths.data_dir / "state.json"))
+    user_event(INFO, f"App đã mở (phiên bản {__version__})")
+    settings = SettingsStore(paths.data_dir / "settings.json")
+    runner = JobRunner(build_features(cfg, paths, settings), StateStore(paths.data_dir / "state.json"))
     if cfg.app.start_paused:
         runner.pause()
     runner.start()
@@ -100,14 +107,22 @@ def main(argv: list[str] | None = None) -> int:
         else:
             from .ui.main_window import MainWindow
 
-            MainWindow(
+            window = MainWindow(
                 runner,
                 log_handles.memory,
                 paths,
                 activity_log=log_handles.activity,
                 status_window=cfg.app.status_window,
                 status_window_only_running=cfg.app.status_window_only_running,
-            ).run()
+                user_log=log_handles.user,
+                settings=settings,
+                config=cfg,
+            )
+            if args.ui_smoke_test:
+                window.close_after(5000)
+            window.run()
+            if args.ui_smoke_test:
+                log.info("Kiểm tra giao diện: mở được màn hình (giao diện %s)", window.theme_name)
     except KeyboardInterrupt:
         pass
     finally:

@@ -177,7 +177,7 @@ class FakeClient:
         return {"ok": True, "job": job, "newMaDon": ["1000000001"] if status == "done" else []}
 
 
-def make(tmp_path, client=None, mode="send", spec_verified=True, **extra):
+def make(tmp_path, client=None, mode="send", spec_verified=True, on_khoa=None, **extra):
     data = {
         "ehos_export": {
             "targets": [
@@ -202,6 +202,7 @@ def make(tmp_path, client=None, mode="send", spec_verified=True, **extra):
         now=Clock(),
         sleep=lambda s: None,
         spec_verified=spec_verified,
+        on_khoa=on_khoa,
     )
     return feat, export_dir
 
@@ -378,3 +379,61 @@ def test_client_logs_call_without_key(caplog):
             client.get_import_job("j1")
     assert "-> 202" in caplog.text and "-> 500" in caplog.text and "hỏng" in caplog.text
     assert "k" * 40 not in caplog.text and "k" * 40 not in repr(client)
+
+
+def test_khoa_names_are_passed_to_settings(tmp_path):
+    from bvubphache_automation.settings import SettingsStore
+
+    store = SettingsStore(tmp_path / "data" / "settings.json")
+    feat, exports = make(tmp_path, FakeClient(), mode="dry_run", on_khoa=store.record_khoa)
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    feat.run()
+    names = [k.name for k in store.khoa_list()]
+    assert names == ["Khoa Hóa trị A (giả)", "Khoa Hóa trị B (giả)"]
+    assert sum(k.seen_count for k in store.khoa_list()) == 66
+    assert not store.auto_print_khoa()
+
+
+def test_plain_summaries_for_pharmacists(tmp_path):
+    client = FakeClient()
+    feat, exports = make(tmp_path, client, mode="dry_run", formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert result.summary.startswith("chạy thử, chưa gửi.") and "đọc được 66 dòng" in result.summary
+    assert feat.run().quiet  # không có file mới thì không ghi nhật ký DS
+
+    (tmp_path / "b").mkdir()
+    feat, exports = make(tmp_path / "b", FakeClient(), formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    sent = feat.run()
+    assert "đã gửi xong: 1 đơn mới" in sent.summary, sent.summary
+
+
+def test_failed_step_is_named(tmp_path):
+    class Broken(FakeClient):
+        def create_import_job(self, payload):
+            raise WorkerError("không kết nối được worker (timed out)", None)
+
+    feat, exports = make(tmp_path, Broken(), formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert not result.ok and result.failed_step.endswith("gửi file lên app web")
+
+
+def test_scan_khoa_reads_newest_files(tmp_path):
+    from bvubphache_automation.khoa_scan import scan_khoa
+
+    data = {
+        "ehos_export": {"targets": [{"key": "yeu_cau", "name": "Yêu cầu", "file_prefix": "YeuCau", "steps": []},
+                                    {"key": "da_pha", "name": "Đã pha", "file_prefix": "DaPha", "steps": []}]},
+        "worker_import": {"enabled": True},
+    }
+    cfg = parse_config(data)
+    names, errors = scan_khoa(tmp_path, cfg.ehos_export, cfg.worker_import)
+    assert names == []
+    (tmp_path / "da-gui" / "2026-12-16").mkdir(parents=True)
+    write_export(tmp_path / "da-gui" / "2026-12-16" / "YeuCau_20261216_090000.xlsx")
+    write_export(tmp_path / "DaPha_20261216_090000.xlsx", DA_PHA)
+    names, errors = scan_khoa(tmp_path, cfg.ehos_export, cfg.worker_import)
+    assert errors == []
+    assert "Khoa Hóa trị A (giả)" in names

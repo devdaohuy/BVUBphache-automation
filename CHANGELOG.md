@@ -5,6 +5,17 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 ## [Chưa phát hành]
 
 ### Thêm
+- Giao diện mới kiểu Windows 11: theme Sun Valley (thư viện `sv-ttk`, giấy phép MIT), sidebar bên trái với các
+  trang Tổng quan, Nhật ký, Cài đặt và Kỹ thuật (dành cho người phát triển). Không có `sv-ttk` thì app vẫn chạy
+  với theme có sẵn của Windows.
+- Trang Cài đặt, mục đầu tiên là in nhãn tự động theo khoa: mỗi khoa một công tắc, bật thì app tự in nhãn khi có
+  đơn mới của khoa đó (phần in thật làm ở giai đoạn 4), tắt thì DS tự in trên app web. Danh sách khoa app tự lấy
+  từ cột Khoa trong file eHospital mỗi lần đọc file, có nút "Quét khoa từ file eHospital", thêm tay được.
+  Khoa mới mặc định tắt (có công tắc "khoa mới tự bật"). Lưu ở `data/settings.json`, giữ nguyên khi mở lại app
+  hay giải nén bản mới đè lên.
+- Nhật ký cho dược sĩ: lời dễ đọc, mỗi lỗi ghi bước nào lỗi và cách xử lý, file riêng `logs/nhat-ky-<ngày>.log`.
+  Log kỹ thuật giữ ở `logs/app-<ngày>.log` và trang Kỹ thuật.
+- Lệnh `--ui-smoke-test` mở màn hình, đi qua từng trang rồi tự tắt; GitHub Actions chạy lệnh này trên file .exe.
 - Cấu hình máy in nhãn `[label_printer]`: tên máy in, tên khổ giấy trong driver, kích thước nhãn, lề, dịch lệch,
   phông chữ, số bản. Máy Q9BH1 dùng "SATO WS408 SZPL", khổ "LabelPhaChe" 77.5 x 100.1 mm, 203 dpi.
 - In qua driver Windows (GDI, pywin32 có sẵn theo pywinauto), chọn khổ giấy theo tên, chữ tiếng Việt có dấu.

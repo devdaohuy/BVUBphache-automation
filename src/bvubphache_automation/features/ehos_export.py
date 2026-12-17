@@ -16,7 +16,8 @@ from typing import Callable
 from ..config import EhosExportSection, ExportTarget
 from ..core.feature import Feature, FeatureResult
 from ..core.schedule import Schedule
-from ..ehos.driver import EhosDriver, NotConfiguredError
+from ..ehos.driver import EhosDriver, NotConfiguredError, StepError
+from ..userlog import explain_error
 from ..fileutils import (
     cleanup_old_files,
     content_fingerprint,
@@ -36,11 +37,13 @@ class TargetResult:
     not_configured: bool = False
     path: Path | None = None
     unchanged: bool = False
+    failed_step: str = ""  # bước lỗi, viết cho dược sĩ đọc
 
 
 class AutoExportExcelEhos(Feature):
     key = "ehos_export"
     name = "Auto Export Excel Ehos"
+    friendly_name = "Lấy file Excel từ eHospital"
 
     def __init__(
         self,
@@ -78,12 +81,39 @@ class AutoExportExcelEhos(Feature):
         parts = [f"{t.name}: {results[t.key].message}" for t in self.cfg.targets]
         all_ok = all(r.ok for r in results.values())
         all_not_configured = all(r.not_configured for r in results.values())
-        return FeatureResult(
+        result = FeatureResult(
             ok=all_ok,
             message=" | ".join(parts),
             not_configured=all_not_configured,
             details={k: str(r.path) if r.path else None for k, r in results.items()},
         )
+        self._describe_for_user(result, results)
+        return result
+
+    def _describe_for_user(self, result: FeatureResult, results: dict[str, TargetResult]) -> None:
+        """Viết kết quả bằng lời dễ hiểu cho nhật ký dược sĩ."""
+        names = {t.key: t.name for t in self.cfg.targets}
+        failed = [(k, r) for k, r in results.items() if not r.ok and not r.not_configured]
+        if failed:
+            key, first = failed[0]
+            reason, advice = explain_error(first.message)
+            result.summary = f"{names[key]}: {reason}"
+            result.failed_step = first.failed_step
+            result.advice = advice
+            return
+        if result.not_configured:
+            result.advice = "Chưa có các bước bấm eHospital trong cấu hình. Báo người phụ trách app."
+            return
+        new = [names[k] for k, r in results.items() if r.ok and r.path is not None]
+        same = [names[k] for k, r in results.items() if r.ok and r.unchanged]
+        if not new:
+            result.summary = "không có gì mới trên eHospital"
+            result.quiet = True
+            return
+        text = "có file mới: " + ", ".join(new)
+        if same:
+            text += "; không đổi: " + ", ".join(same)
+        result.summary = text
 
     def _export_target(self, driver: EhosDriver, target: ExportTarget) -> TargetResult:
         if not target.steps:
@@ -91,6 +121,7 @@ class AutoExportExcelEhos(Feature):
 
         attempts = 1 + self.cfg.retries
         last_error = ""
+        failed_step = ""
         for attempt in range(1, attempts + 1):
             output = make_export_path(self.export_dir, target.file_prefix, target.file_ext, self._now())
             log.debug("Đang xuất %s (lần %d/%d)", target.name, attempt, attempts)
@@ -100,12 +131,17 @@ class AutoExportExcelEhos(Feature):
                 return TargetResult(False, str(exc), not_configured=True)
             except Exception as exc:  # noqa: BLE001 - mọi lỗi bấm đều thử lại
                 last_error = str(exc)
+                if isinstance(exc, StepError):
+                    failed_step = f"{target.name} - bước {exc.index}/{len(target.steps)}: {exc.step.label()}"
+                else:
+                    failed_step = f"{target.name} - tìm cửa sổ eHospital"
                 log.warning("%s: lần %d/%d lỗi: %s", target.name, attempt, attempts, exc)
                 self._recover(driver)
                 continue
 
             if not wait_for_stable_file(produced, self.cfg.file_timeout_seconds, sleep=self._sleep):
                 last_error = f"không thấy file sau {self.cfg.file_timeout_seconds:g} giây"
+                failed_step = f"{target.name} - chờ eHospital lưu file Excel"
                 log.warning("%s: lần %d/%d: %s", target.name, attempt, attempts, last_error)
                 self._recover(driver)
                 continue
@@ -113,6 +149,7 @@ class AutoExportExcelEhos(Feature):
             check = validate_export(produced, self.cfg.min_file_bytes)
             if not check.ok:
                 last_error = f"file lỗi: {check.message}"
+                failed_step = f"{target.name} - kiểm tra file Excel vừa lưu"
                 log.warning("%s: lần %d/%d: %s (%s)", target.name, attempt, attempts, last_error, produced.name)
                 _move_to_bad(produced)
                 continue
@@ -125,7 +162,7 @@ class AutoExportExcelEhos(Feature):
             self.last_files[target.key] = produced
             return TargetResult(True, f"OK {produced.name} ({human_size(check.size)}, {check.kind})", path=produced)
 
-        return TargetResult(False, last_error or "lỗi không rõ")
+        return TargetResult(False, last_error or "lỗi không rõ", failed_step=failed_step)
 
     @staticmethod
     def _recover(driver: EhosDriver) -> None:

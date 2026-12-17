@@ -23,21 +23,31 @@ class Status(str, Enum):
 @dataclass
 class FeatureResult:
     ok: bool
-    message: str
+    message: str  # lời kỹ thuật, cho log kỹ thuật
     not_configured: bool = False
     details: dict[str, Any] = field(default_factory=dict)
+    # Cho nhật ký dược sĩ (để trống thì bộ chạy tự viết từ message):
+    summary: str = ""  # một câu dễ hiểu về kết quả
+    failed_step: str = ""  # bước bị lỗi
+    advice: str = ""  # cách xử lý
+    quiet: bool = False  # không có gì mới đáng ghi vào nhật ký dược sĩ (ví dụ lượt rảnh)
 
 
 class Feature(ABC):
     """Một chức năng: có tên, lịch chạy và hàm run()."""
 
     key: str = ""
-    name: str = ""
+    name: str = ""  # tên kỹ thuật (log kỹ thuật)
+    friendly_name: str = ""  # tên dễ hiểu cho dược sĩ (màn hình, nhật ký); trống thì dùng name
 
     def __init__(self, schedule: Schedule, enabled: bool = True, alert_after: int = 2):
         self.schedule = schedule
         self.enabled = enabled
         self.alert_after = alert_after
+
+    @property
+    def display_name(self) -> str:
+        return self.friendly_name or self.name
 
     @abstractmethod
     def run(self) -> FeatureResult:
