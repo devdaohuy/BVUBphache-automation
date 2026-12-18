@@ -38,6 +38,28 @@ def _show_error(message: str, headless: bool) -> None:
         pass
 
 
+def _start_order_sync(cfg, paths: AppPaths):
+    """Kho danh sách đơn (data/don-pha-che.sqlite3) và luồng đọc file eHospital vào kho.
+
+    Chạy riêng, không phụ thuộc lịch chạy: app tạm dừng vẫn xem được đơn từ file đã có. Lỗi thì app vẫn chạy.
+    """
+    try:
+        from .orders.ingest import OrderIngestor, OrderSync
+        from .orders.store import DB_NAME, OrderStore
+
+        store = OrderStore(paths.data_dir / DB_NAME)
+        ingestor = OrderIngestor(
+            store, paths.export_dir, cfg.ehos_export, cfg.worker_import, paths.data_dir / "import-history.jsonl"
+        )
+        sync = OrderSync(ingestor)
+        sync.start()
+        log.info("Danh sách đơn: kho %s, đọc file mới mỗi %d giây", store.path, int(sync.interval))
+        return store, sync
+    except Exception:  # noqa: BLE001
+        log.exception("Không mở được kho danh sách đơn, trang Danh sách đơn pha chế sẽ trống")
+        return None, None
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=APP_NAME, description="Tự động hóa phòng pha chế")
     parser.add_argument("--config", type=Path, help="đường dẫn config.toml (mặc định cạnh file .exe)")
@@ -98,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.app.start_paused:
         runner.pause()
     runner.start()
+    order_store, order_sync = _start_order_sync(cfg, paths)
 
     try:
         if args.headless:
@@ -117,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
                 user_log=log_handles.user,
                 settings=settings,
                 config=cfg,
+                order_store=order_store,
+                order_sync=order_sync,
             )
             if args.ui_smoke_test:
                 window.close_after(5000)
@@ -127,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         runner.stop()
+        if order_sync is not None:
+            order_sync.stop()
         log.info("===== %s đã tắt =====", APP_NAME)
         lock.release()
     return 0

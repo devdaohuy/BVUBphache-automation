@@ -22,6 +22,7 @@ from ..paths import AppPaths
 from ..settings import SettingsStore
 from ..userlog import UserLogEntry, UserLogHandler
 from . import theme, viewmodel
+from .orders_pages import DrugsPage, OrdersPage
 from .pages import DevLogPage, OverviewPage, Page, SettingsPage, UserLogPage
 from .widgets import Pill, SidebarItem
 
@@ -32,6 +33,8 @@ USER_ENTRIES_KEEP = 1000
 
 NAV = (
     ("overview", "home", "Tổng quan", OverviewPage),
+    ("orders", "orders", "Danh sách đơn pha chế", OrdersPage),
+    ("drugs", "drugs", "Thuốc pha chế", DrugsPage),
     ("log", "log", "Nhật ký", UserLogPage),
     ("settings", "settings", "Cài đặt", SettingsPage),
     ("dev", "code", "Kỹ thuật", DevLogPage),
@@ -63,6 +66,8 @@ class MainWindow:
         user_log: UserLogHandler | None = None,
         settings: SettingsStore | None = None,
         config: Config | None = None,
+        order_store=None,
+        order_sync=None,
     ):
         self.runner = runner
         self.memory_log = memory_log
@@ -70,6 +75,8 @@ class MainWindow:
         self.user_log = user_log
         self.settings = settings
         self.config = config
+        self.order_store = order_store  # orders.store.OrderStore: đơn đã đọc từ file eHospital
+        self.order_sync = order_sync  # orders.ingest.OrderSync: luồng nạp file mới
         self.paths = paths
         self.printer_enabled = bool(config and config.label_printer.enabled)
         self.views: list[FeatureView] = []

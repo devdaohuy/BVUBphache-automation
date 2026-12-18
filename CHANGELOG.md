@@ -5,6 +5,16 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 ## [Chưa phát hành]
 
 ### Thêm
+- Trang **Danh sách đơn pha chế**: các đơn app đã đọc từ file Yêu cầu pha và Đã pha, mỗi đơn một dòng (mã đơn, tên
+  bệnh nhân, mã BN, khoa, ngày y lệnh, trạng thái), dòng phụ là từng thuốc và thông tin. Lọc theo ngày y lệnh, khoa,
+  ô tìm, "chỉ đơn có trường trống". Bấm một dòng xem đủ mọi cột của file Excel. Biểu tượng có trong file Yêu cầu /
+  Đã pha, đã gửi lên app web (bản thật hay bản thử), chưa gửi, app web tạo đơn mới, có trường trống; in nhãn hiện
+  "chưa có". Trường trống hoặc ngày đọc không được ghi vào Nhật ký (chỉ số dòng) và log kỹ thuật (số dòng Excel).
+- Trang **Thuốc pha chế**: gom theo mã dược, mỗi thuốc một dòng (số đơn, tổng số lượng yêu cầu và đã pha, số lô,
+  ngày gần nhất), chi tiết từng lô và số đơn theo khoa.
+- Kho đơn `data/don-pha-che.sqlite3`: tự đọc file mới trong `exports/` và `exports/da-gui/` mỗi 60 giây, kể cả khi
+  tạm dừng; lần đầu đọc file mới nhất của mỗi ngày đã có.
+- Lịch sử gửi `data/import-history.jsonl` ghi thêm máy chủ worker (`worker`) để phân biệt bản thật và bản thử.
 - Giao diện mới kiểu Windows 11: theme Sun Valley (thư viện `sv-ttk`, giấy phép MIT), sidebar bên trái với các
   trang Tổng quan, Nhật ký, Cài đặt và Kỹ thuật (dành cho người phát triển). Không có `sv-ttk` thì app vẫn chạy
   với theme có sẵn của Windows.

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from urllib.parse import urlparse
 
 from ..config import EhosExportSection, ExportTarget, WorkerImportSection
 from ..core.feature import Feature, FeatureResult
@@ -391,6 +392,7 @@ class WorkerImport(Feature):
             "status": status,
             "summary": summary,
             "new_ma_don": list(new_ma_don)[:500],
+            "worker": urlparse(self.cfg.base_url).netloc,  # máy chủ đã gửi lên (bản thật hay bản thử)
         }
         if error:
             entry["error"] = error

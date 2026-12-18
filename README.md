@@ -101,10 +101,19 @@ Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần ch�
 ## Màn hình chính (từ bản 0.4.0)
 
 Theme Sun Valley kiểu Windows 11 ([sv-ttk](https://github.com/rdbende/Sun-Valley-ttk-theme), giấy phép MIT).
-Sidebar bên trái có bốn trang:
+Sidebar bên trái có sáu trang:
 
 - **Tổng quan**: trạng thái, lần chạy tới, số lỗi hôm nay, số khoa in tự động; mỗi chức năng một thẻ có nút
   Chạy ngay và công tắc Bật; vài việc gần đây. Nút Tạm dừng / Chạy theo lịch ở góc trên.
+- **Danh sách đơn pha chế** (từ 0.5.0): các đơn app đã đọc từ file Yêu cầu pha và Đã pha. Mỗi đơn một dòng (mã đơn,
+  tên bệnh nhân, mã BN, khoa, ngày y lệnh, trạng thái), dòng phụ là từng thuốc (tên, số lượng, hoạt chất, mã dược,
+  lô, hạn dùng). Lọc theo ngày y lệnh, khoa, ô tìm; công tắc "Chỉ đơn có trường trống". Bấm một dòng để xem đủ mọi
+  cột của file Excel. Biểu tượng: ✓ YC / ✓ ĐP có trong file Yêu cầu / Đã pha, ☁ Gửi đã gửi lên app web,
+  ☁ Thử gửi lên bản thử (staging), ○ Chưa gửi, ★ Mới app web tạo đơn mới, ⚠ có trường trống. In nhãn hiện
+  "chưa có" vì app chưa in theo đơn (giai đoạn 4). Trường trống hoặc đọc không được ghi vào Nhật ký (chỉ đếm số dòng,
+  không ghi tên bệnh nhân) và log kỹ thuật (ghi số dòng Excel).
+- **Thuốc pha chế** (từ 0.5.0): mỗi thuốc một dòng, gom theo mã dược (không có mã thì theo tên): số đơn, tổng số
+  lượng yêu cầu, đã pha, số lô, ngày gần nhất; bấm để xem tên trong eHospital, từng lô và số đơn theo khoa.
 - **Nhật ký**: dành cho dược sĩ, lời dễ đọc. Lỗi ghi rõ bước nào lỗi và cách xử lý. Cũng ghi ra file
   `logs/nhat-ky-<ngày>.log`.
 - **Cài đặt**: in nhãn tự động theo khoa. Bật khoa nào thì đơn của khoa đó app tự in nhãn (khi phần in thật xong,
@@ -113,6 +122,14 @@ Sidebar bên trái có bốn trang:
   (tên phải viết giống eHospital). Khoa mới mặc định tắt. Lưu ở `data/settings.json` (không nằm trong file .zip
   nên cài bản mới đè lên vẫn giữ).
 - **Kỹ thuật**: log chi tiết cho người phát triển, như file `logs/app-<ngày>.log`.
+
+## Kho đơn pha chế (từ bản 0.5.0)
+
+`data/don-pha-che.sqlite3` (SQLite có sẵn trong Python, không cài gì thêm). App tự đọc file mới trong `exports/`
+và `exports/da-gui/<ngày>/` mỗi 60 giây, kể cả khi đang tạm dừng; dòng thuốc trùng (cùng khóa như app web) chỉ
+lưu một lần. Lần đầu chạy, mỗi ngày chỉ đọc file mới nhất. Trạng thái đã gửi lấy từ `data/import-history.jsonl`.
+Dữ liệu bệnh nhân chỉ nằm trên máy này. File hỏng thì app đổi tên thành `don-pha-che.hong-<giờ>.sqlite3` và đọc lại
+từ file Excel còn giữ.
 
 ## Tự import lên worker (từ bản 0.2.0)
 
@@ -155,6 +172,8 @@ src/bvubphache_automation/
   worker/ehos_rows.py đọc file Excel eHospital thành các dòng gửi worker
   ui/main_window.py   cửa sổ chính: sidebar, chuyển trang, cập nhật mỗi giây
   ui/pages.py         các trang Tổng quan, Nhật ký, Cài đặt, Kỹ thuật
+  ui/orders_pages.py  trang Danh sách đơn pha chế và Thuốc pha chế
+  orders/             kho đơn: excel.py đọc file, store.py SQLite, ingest.py tự đọc file mới, view.py chữ hiển thị
   ui/theme.py         theme Sun Valley, màu, phông chữ
   ui/widgets.py       thẻ, nhãn trạng thái, mục sidebar
   ui/viewmodel.py     chữ và số hiển thị (không cần tkinter, có test)

@@ -65,6 +65,8 @@ class Fonts:
 ICONS = {
     "home": ("\ue80f", "⌂"),
     "log": ("\ue8fd", "☰"),
+    "orders": ("\ue9d5", "▤"),
+    "drugs": ("\ue95e", "✚"),
     "settings": ("\ue713", "⚙"),
     "code": ("\ue943", "‹›"),
 }
