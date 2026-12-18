@@ -285,9 +285,9 @@ class OrderIngestor:
             if qty_spots:
                 advice = ("Mở trang Danh sách đơn pha chế, bật \"Chỉ đơn cần xem lại\", đơn có nhãn ⚠ Số lượng là đơn "
                           "cần sửa trong eHospital rồi xuất lại. " + advice)
-            user_event(WARN, f"Danh sách đơn, file {c.target_name}: " + "; ".join(parts), advice=advice)
+            user_event(WARN, f"Danh sách đơn, file {c.target_name} {_when(c.mtime)}: " + "; ".join(parts), advice=advice)
         elif new_orders:
-            user_event(OK, f"Danh sách đơn: thêm {new_orders} đơn mới từ file {c.target_name}")
+            user_event(OK, f"Danh sách đơn: thêm {new_orders} đơn mới từ file {c.target_name} {_when(c.mtime)}")
 
     def _new_invalid(self, c: Candidate, data: excel.ExcelFile) -> list[dict]:
         """Dòng bị bỏ chưa báo lần nào (cùng nội dung dòng thì chỉ báo một lần)."""
@@ -421,6 +421,11 @@ class OrderSync:
 
 def _ts(mtime: float) -> str:
     return datetime.fromtimestamp(mtime).isoformat(timespec="seconds")
+
+
+def _when(mtime: float) -> str:
+    """Giờ xuất file cho dược sĩ, ví dụ "xuất lúc 08:00 18/12", để hai file khác ngày không trông như lặp."""
+    return datetime.fromtimestamp(mtime).strftime("xuất lúc %H:%M %d/%m")
 
 
 def _short_list(items: list[int], limit: int = 30) -> str:
