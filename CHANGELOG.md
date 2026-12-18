@@ -19,8 +19,8 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
     không tự in lại. Máy in lỗi 3 lần thì dừng đơn đó và báo (`label_print_failed`).
   - `[label_printer] enabled = false` (mặc định, Q9BH1 đang để vậy): chỉ dựng nhãn để xem trước, không in, không
     tra, không báo web. Cấu hình mới: `require_stt`, `require_dich_vu`, `poll_seconds`, `agent_name`.
-  - Cần worker sửa nhỏ để web ghi đơn đã in (xem `docs/automation-labels/worker-api.md`); chưa có thì worker chỉ
-    nhận thông báo, sổ in của app vẫn chặn in lại.
+  - Worker staging đã nhận báo in từ app từ 18/12 (migration 0095, xem `docs/automation-labels/worker-api.md`):
+    tăng số lần in, ghi nguồn in `automation_app`, chỉ điền STT/dịch vụ khi web còn trống. Production chưa đổi.
 
 ### Bản 0.7.3
 - Trang Danh sách đơn có nhãn **✓ Có trên web** / **✗ Chưa có trên web**. Khi đang gửi thật, sau mỗi lượt gửi app
