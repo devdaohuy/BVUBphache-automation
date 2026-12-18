@@ -11,6 +11,12 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   Khung chi tiết đơn có ô "Trên app web" (trạng thái trên web, số lần in nhãn). Thêm công tắc "Chỉ đơn chưa có
   trên web". Đầu trang ghi lần tra gần nhất, hoặc "Không tra được" nếu app web lỗi (việc gửi vẫn chạy).
   Cấu hình `[worker_import] lookup_web`, `lookup_minutes`, `lookup_days`. Log chỉ ghi số đếm, không ghi mã đơn.
+- Cuộn trang Danh sách đơn mượt hơn (anh Huy thấy lag, khựng 18/12). Đo trên Windows với 325 đơn, 985 dòng
+  thuốc (`tools/bench/scroll.py`, chạy trong workflow chụp ảnh): mỗi bước cuộn từ khoảng 70 ms còn khoảng 16 ms.
+  - Cột Trạng thái vẽ trên một Canvas phủ lên các hàng đang thấy, thay vì mỗi hàng một Label riêng.
+  - Nền bảng và tiêu đề cột tô một màu thay vì ảnh của Sun Valley (ảnh này bị vẽ lại ở mỗi bước cuộn).
+  - Lăn chuột cuộn 3 dòng mỗi nấc ở mọi chỗ trong bảng (trước đây có chỗ 1 dòng, có chỗ 3 dòng).
+  - Đang cuộn, bấm hoặc gõ phím trong bảng thì app chờ 2 giây mới nạp lại bảng khi có dữ liệu mới.
 - Nhật ký dược sĩ dễ đọc hơn (anh Huy thấy còn kiểu dev sau lần chạy thử 18/12):
   - Cửa sổ trạng thái nhỏ chỉ hiện dòng tiến độ viết cho dược sĩ ("Đang gửi file Yêu cầu pha lên app web bản
     thử", "Bước 3/23: ...") và các mục Nhật ký, không còn dòng JSON `[gui-worker]`, job, mã HTTP.
