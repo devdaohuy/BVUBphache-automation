@@ -69,16 +69,16 @@ class LabelsPage(_StorePage):
         cols = ("ma_don", "khoa", "ten", "thuoc", "stt", "loai", "trang_thai")
         self.tree = ttk.Treeview(table.body, columns=cols, show="headings", selectmode="browse")
         for col, text, width, stretch in (
-            ("ma_don", "Mã đơn", 110, False),
-            ("khoa", "Khoa", 150, True),
-            ("ten", "Bệnh nhân", 150, True),
-            ("thuoc", "Thuốc trên nhãn", 170, True),
-            ("stt", "STT", 50, False),
-            ("loai", "Loại", 80, False),
-            ("trang_thai", "Trạng thái", 210, False),
+            ("ma_don", "Mã đơn", 105, False),
+            ("khoa", "Khoa", 120, True),
+            ("ten", "Bệnh nhân", 120, True),
+            ("thuoc", "Thuốc trên nhãn", 150, True),
+            ("stt", "STT", 45, False),
+            ("loai", "Loại", 70, False),
+            ("trang_thai", "Trạng thái", 200, True),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=50)
+            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=40)
         for tone, (fg, bg) in theme.TONES.items():
             self.tree.tag_configure(tone, foreground=fg)
         ys = ttk.Scrollbar(table.body, orient="vertical", command=self.tree.yview)
