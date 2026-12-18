@@ -281,7 +281,7 @@ class PywinautoEhosDriver:
             save_btn = dlg.child_window(title_re=r"(?i)^(&?save|&?lưu)$", control_type="Button", found_index=0)
         if save_btn.exists(timeout=2):
             save_btn.wait("enabled", timeout=self._timeout(step, 10))
-            save_btn.click_input()
+            press_save(dlg, save_btn)
         else:
             log.debug("Không thấy nút Save, bấm Enter")
             dlg.type_keys("{ENTER}")
@@ -402,3 +402,49 @@ def _describe_dialog(win: Any) -> str:
 def _escape_keys(text: str) -> str:
     """Thoát các ký tự đặc biệt của type_keys."""
     return re.sub(r"([{}+^%~()])", r"{\1}", text)
+
+
+def _dialog_open(dlg: Any) -> bool:
+    try:
+        return bool(dlg.exists(timeout=0))
+    except Exception:  # noqa: BLE001 - hộp đã đóng thì pywinauto có thể báo lỗi
+        return False
+
+
+def press_save(dlg: Any, save_btn: Any, wait: float = 3.0, sleep=time.sleep) -> str:
+    """Bấm nút Save sao cho chắc, trả về cách đã dùng.
+
+    Bấm chuột thật (click_input) trượt khi hộp thoại nằm lệch khỏi màn hình,
+    ví dụ máy tự hạ độ phân giải xuống 1024x768 lúc màn hình tắt. Nên thử lần lượt:
+    1. invoke(): bấm qua UI Automation, không cần chuột, không cần hộp nằm trong màn hình.
+    2. click_input(): bấm chuột thật như trước.
+    3. Enter trong hộp thoại.
+    Sau mỗi cách, chờ một chút xem hộp đã đóng chưa.
+    """
+    try:
+        rect = dlg.rectangle()
+        log.debug("Hộp Save ở %s", rect)
+    except Exception:  # noqa: BLE001
+        pass
+    tries = (
+        ("invoke", lambda: save_btn.invoke()),
+        ("click", lambda: save_btn.click_input()),
+        ("enter", lambda: dlg.type_keys("{ENTER}")),
+    )
+    for name, action in tries:
+        if not _dialog_open(dlg):
+            return name
+        try:
+            action()
+        except Exception as exc:  # noqa: BLE001 - thử cách sau
+            log.debug("Bấm Save kiểu %s lỗi: %s", name, exc)
+            continue
+        end = wait
+        while end > 0:
+            sleep(0.3)
+            end -= 0.3
+            if not _dialog_open(dlg):
+                log.debug("Đã bấm Save kiểu %s", name)
+                return name
+        log.info("Bấm Save kiểu %s nhưng hộp chưa đóng, thử cách khác", name)
+    return "none"

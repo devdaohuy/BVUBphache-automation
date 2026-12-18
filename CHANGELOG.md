@@ -4,6 +4,12 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.7.2 (nhánh feature/bam-save-chac)
+- Bấm nút Save trong hộp lưu file của eHospital chắc hơn. Trước đây app bấm chuột thật vào nút, nên trượt khi hộp
+  nằm lệch khỏi màn hình (Q9BH1 ngày 18/12 tự hạ xuống 1024x768, mọi lần bấm Save đều không ăn). Giờ app bấm qua
+  UI Automation trước (không cần chuột), hộp chưa đóng thì mới bấm chuột, cuối cùng bấm Enter. Log dev ghi vị trí
+  hộp Save và cách bấm đã dùng.
+
 ### Bản 0.7.1 (nhánh feature/khong-gui-lap)
 - Không gửi lại file có cùng dữ liệu với file đã gửi. eHospital mỗi lần xuất lại đổi phần đầu báo cáo (giờ in), nên
   bản 0.7.0 coi là file mới và gửi lại file Đã pha mỗi 5 phút (worker trả "đã import file này rồi", không trùng
