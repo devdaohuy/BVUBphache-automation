@@ -68,6 +68,12 @@ def user_event(kind: str, title: str, *, step: str = "", advice: str = "", featu
 # (mẫu tìm trong lỗi kỹ thuật, lý do dễ hiểu, cách xử lý). Mẫu đầu tiên khớp được dùng.
 _ERROR_HINTS: tuple[tuple[str, str, str], ...] = (
     (
+        r"không gửi file vì số lượng",
+        "File có đơn bị lặp dòng thuốc hoặc cùng mã thuốc khác liều, app không gửi file này để tránh sai số lượng",
+        "Xem các đơn có dấu ⚠ Số lượng ở trang Danh sách đơn, sửa trên eHospital rồi để app xuất lại file. "
+        "App sẽ kiểm tra lại file mới.",
+    ),
+    (
         r"không thấy cửa sổ eHospital|không kết nối được cửa sổ eHospital",
         "Không thấy cửa sổ eHospital",
         "Mở eHospital, đăng nhập, để ở màn hình chính rồi bấm Chạy ngay.",

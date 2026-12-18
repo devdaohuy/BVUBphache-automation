@@ -21,6 +21,9 @@ from .. import APP_NAME, __version__
 Transport = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]]
 
 IMPORT_JOBS_PATH = "/integrations/automation/import-jobs"
+# Báo Telegram qua bot đang có của worker (app không giữ token bot). Đề xuất cho worker ngày 18/12/2026;
+# worker chưa có đường này thì trả 404 và app chỉ ghi log.
+ALERTS_PATH = "/integrations/automation/alerts"
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +141,10 @@ class WorkerClient:
     def create_import_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Gửi một file đã đọc. Trả về {"duplicate": None|"active"|"done", "job": {...}}."""
         return self._call("POST", IMPORT_JOBS_PATH, payload)
+
+    def send_alert(self, alert: dict[str, Any]) -> dict[str, Any]:
+        """Nhờ worker báo Telegram. alert: {kind, title, detail, fileName, format}; không có tên bệnh nhân."""
+        return self._call("POST", ALERTS_PATH, alert)
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""

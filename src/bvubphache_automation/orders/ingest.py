@@ -26,7 +26,8 @@ from typing import Callable
 from ..config import EhosExportSection, WorkerImportSection
 from ..fileutils import content_fingerprint
 from ..userlog import ERROR, OK, WARN, user_event
-from . import excel
+from ..worker import quantity_checks
+from . import excel, view
 from .store import OrderStore
 
 log = logging.getLogger(__name__)
@@ -219,6 +220,12 @@ class OrderIngestor:
             return
 
         issues = {int(r["rawIndex"]): excel.row_issues(r) for r in data.rows}
+        # Chỗ có thể sai số lượng (bản 0.7): gắn vào dòng còn giữ để trang Danh sách đơn hiện "⚠ Số lượng".
+        for q in quantity_checks.find_issues(data.rows, data.duplicate_rows):
+            text = view.quantity_issue_text(q.kind, q.raw_indexes, q.detail)
+            for idx in q.raw_indexes:
+                if idx in issues:
+                    issues[idx].append(text)
         file_id = self.store.add_file(
             fp, c.path.name, "da_doc", fmt=data.format, target=c.target, path=ident, file_time=_ts(c.mtime),
             rows=len(data.rows), invalid_rows=len(data.invalid_rows), now=self._now(),

@@ -58,6 +58,10 @@ class Page(ttk.Frame):
 # ====================================================================== Tổng quan
 
 
+RUN_NOW_TEXT = "▶  Chạy ngay"
+RUN_NOW_ACK_MS = 2500
+
+
 class FeatureCard(Card):
     """Thẻ một chức năng: biểu tượng màu riêng, trạng thái, nút; thời gian và kết quả mỗi thứ một hàng ngang."""
 
@@ -79,7 +83,8 @@ class FeatureCard(Card):
         ttk.Checkbutton(
             top, text="Bật", style="Switch.TCheckbutton", variable=self.enabled, command=self._toggle
         ).pack(side="right")
-        ttk.Button(top, text="▶  Chạy ngay", command=lambda: app.runner.run_now(self.key)).pack(side="right", padx=10)
+        self.btn_run = ttk.Button(top, text=RUN_NOW_TEXT, command=self._run_now, width=14)
+        self.btn_run.pack(side="right", padx=10)
         self.hotkey = None
         if view.key == "ehos_export" and app.hotkey_label:
             self.hotkey = tk.Label(top, text=f"⌨ {app.hotkey_label}", font=app.fonts.small, bg="#eef1f5",
@@ -103,6 +108,13 @@ class FeatureCard(Card):
 
     def _toggle(self) -> None:
         self.app.runner.set_enabled(self.key, self.enabled.get(), "nút Bật trên màn hình")
+
+    def _run_now(self) -> None:
+        """Bấm Chạy ngay: đổi chữ trên nút vài giây để người bấm biết app đã nhận (bản 0.6 không báo gì,
+        trên Q9BH1 tưởng bấm chưa ăn)."""
+        self.app.runner.run_now(self.key)
+        self.btn_run.configure(text="✓  Đã nhận", state="disabled")
+        self.btn_run.after(RUN_NOW_ACK_MS, lambda: self.btn_run.configure(text=RUN_NOW_TEXT, state="normal"))
 
     def update_view(self, v: FeatureView, now: datetime) -> None:
         self.pill.set(viewmodel.status_text(v), viewmodel.status_tone(v.status))

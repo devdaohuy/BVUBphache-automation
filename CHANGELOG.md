@@ -4,6 +4,22 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.7 (nhánh feature/bao-don-worker)
+- Kiểm tra số lượng trước khi gửi lên app web: trong một đơn có hai dòng thuốc giống hệt nhau (app web chỉ giữ một
+  dòng) hoặc cùng mã thuốc, cùng số lô mà khác liều (dòng sau đè dòng trước). Gặp thì **không gửi file đó**, ghi
+  Nhật ký (bước "kiểm tra số lượng trước khi gửi", cách xử lý), ghi lịch sử gửi trạng thái `chan`, nhờ worker báo
+  Telegram (`/integrations/automation/alerts`). Cùng file đó không báo lại lần hai. Tắt bằng
+  `block_quantity_issues = false` trong `[worker_import]`. Chạy thử chỉ ghi cảnh báo, không chặn.
+- Danh sách đơn: nhãn trạng thái có màu giống chú thích (trước đây Windows vẽ biểu tượng màu đen), cột
+  "Trạng thái" nằm đầu bảng; thêm nhãn "⚠ Số lượng" và ô lọc "Chỉ đơn cần xem lại (trường trống, số lượng)".
+  Dòng thuốc chỉ hiện trạng thái gửi khi khác với đơn. "Gửi?" đổi thành "Đã gửi" (file gửi bằng bản cũ, chưa rõ
+  gửi lên máy chủ nào). Dùng thư viện Pillow (giấy phép HPND, miễn phí) để vẽ nhãn.
+- Không bao giờ gửi file cũ hơn file đã gửi gần nhất (máy đã nâng cấp thì lấy giờ file trong `exports/da-gui/`).
+  Trước đây bật chạy theo lịch thì các file cũ còn trong `exports/` sẽ gửi đè số liệu mới hơn.
+- Chạy thử không còn làm bản gửi thật bỏ qua file đó ("đã xử lý").
+- Cảnh báo worker trả về (`warnings`) hiện số lượng trong kết quả, ghi sự kiện `worker_canh_bao`.
+- Nút "Chạy ngay" đổi thành "✓ Đã nhận" 2,5 giây sau khi bấm, để biết app đã nhận lệnh.
+
 ### Thêm
 - Phím tắt **Ctrl+Alt+E** bật/tắt tự xuất Excel từ eHospital, bấm được cả khi đang ở eHospital (phím tắt toàn
   máy của Windows). Tắt lúc đang xuất dở thì app dừng sau bước đang làm. Có thông báo góc màn hình, ghi Nhật ký.

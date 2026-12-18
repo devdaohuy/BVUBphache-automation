@@ -111,6 +111,7 @@ class OrderSummary:
     issue_lines: int
     first_seen: str
     last_seen: str
+    qty_lines: int = 0  # dòng có chỗ có thể sai số lượng (bản 0.7)
 
 
 @dataclass
@@ -415,7 +416,8 @@ class OrderStore:
             " SUM(sent_at IS NOT NULL) AS sent, MAX(sent_worker) AS worker,"
             " SUM(sent_at IS NOT NULL AND COALESCE(sent_worker, '') = '') AS unknown_worker,"
             " MAX(web_created) AS web_created, SUM(printed_at IS NOT NULL) AS printed,"
-            " SUM(issues_json <> '[]') AS issues, MIN(first_seen) AS first_seen, MAX(last_seen) AS last_seen"
+            " SUM(issues_json <> '[]' AND issues_json NOT LIKE '%\"Số lượng:%') AS issues,"
+            " SUM(issues_json LIKE '%\"Số lượng:%') AS qty, MIN(first_seen) AS first_seen, MAX(last_seen) AS last_seen"
             f" FROM lines{where} GROUP BY order_key"
             " ORDER BY ngay_y_lenh DESC, ngay_y_lenh_text DESC, ma_don DESC LIMIT ?"
         )
@@ -429,6 +431,7 @@ class OrderStore:
                 sent_lines=int(r["sent"] or 0), sent_worker=r["worker"] or "", unknown_worker=int(r["unknown_worker"] or 0),
                 web_created=bool(r["web_created"]), printed_lines=int(r["printed"] or 0),
                 issue_lines=int(r["issues"] or 0), first_seen=r["first_seen"] or "", last_seen=r["last_seen"] or "",
+                qty_lines=int(r["qty"] or 0),
             )
             for r in rows
         ]

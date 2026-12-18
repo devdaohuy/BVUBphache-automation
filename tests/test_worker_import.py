@@ -161,6 +161,11 @@ class FakeClient:
         self.duplicate = duplicate
         self.created = []
         self.polled = 0
+        self.alerts = []
+
+    def send_alert(self, alert):
+        self.alerts.append(alert)
+        return {"ok": True}
 
     def create_import_job(self, payload):
         self.created.append(payload)
@@ -185,7 +190,9 @@ def make(tmp_path, client=None, mode="send", spec_verified=True, on_khoa=None, *
                 {"key": "da_pha", "name": "Đã pha", "file_prefix": "DaPha", "steps": []},
             ]
         },
-        "worker_import": {"enabled": True, "mode": mode, "base_url": "https://w.example.dev", **extra},
+        # File mẫu (vector của trang web) cố ý có 1 dòng trùng; các test cũ tắt chặn số lượng.
+        "worker_import": {"enabled": True, "mode": mode, "base_url": "https://w.example.dev",
+                          "block_quantity_issues": False, **extra},
     }
     cfg = parse_config(data)
     (tmp_path / "data").mkdir(exist_ok=True)
@@ -330,7 +337,10 @@ def test_upload_events_logged_without_key_or_patient_data(tmp_path, caplog):
     with caplog.at_level("DEBUG"):
         assert feat.run().ok
     events = _events(tmp_path)
-    assert [e["su_kien"] for e in events] == ["doc_file", "gui", "worker_nhan", "xong", "ket_qua_luot"]
+    # File mẫu có 1 dòng trùng: có sự kiện kiểm tra số lượng (chỉ số đếm), các test này tắt chặn.
+    assert [e["su_kien"] for e in events] == ["doc_file", "kiem_tra_so_luong", "gui", "worker_nhan", "xong", "ket_qua_luot"]
+    assert events[1]["dem"] == {"dong_giong_het": 1}
+    events.pop(1)
     assert all(e.get("target") == "yeu_cau" for e in events[:4])
     assert events[0]["dong"] == 66 and events[0]["dong_tieu_de"] == 12
     assert events[1]["lo"] >= 1
@@ -343,7 +353,7 @@ def test_upload_events_logged_without_key_or_patient_data(tmp_path, caplog):
     assert "Bệnh Nhân" not in everything and "1000000001" not in everything
     # Lượt sau không có file mới: không ghi thêm sự kiện.
     feat.run()
-    assert len(_events(tmp_path)) == 5
+    assert len(_events(tmp_path)) == 6
 
 
 def test_upload_error_event(tmp_path):
@@ -437,3 +447,117 @@ def test_scan_khoa_reads_newest_files(tmp_path):
     names, errors = scan_khoa(tmp_path, cfg.ehos_export, cfg.worker_import)
     assert errors == []
     assert "Khoa Hóa trị A (giả)" in names
+
+
+def _age(path, seconds_ago):
+    import os
+    import time
+
+    t = time.time() - seconds_ago
+    os.utime(path, (t, t))
+
+
+def test_older_exports_are_not_sent_after_newest(tmp_path):
+    """Lỗi thấy trên Q9BH1 (0.6): gửi file mới nhất xong, lần sau app gửi tiếp bản xuất cũ hơn."""
+    client = FakeClient()
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    old = exports / "YeuCau_20261216_080000.xlsx"
+    new = exports / "YeuCau_20261216_110925.xlsx"
+    write_export(old)
+    write_export(new)
+    _age(old, 3600)
+    _age(new, 60)
+    assert "mới 2" in feat.run().message
+    assert not new.exists() and old.exists()
+    second = feat.run()
+    assert "cũ hơn file đã gửi" in second.message
+    assert len(client.created) == 1
+    # File xuất sau đó (mới hơn) không bị chặn vì "cũ"; cùng nội dung thì app biết đã gửi rồi.
+    write_export(exports / "YeuCau_20261216_120000.xlsx")
+    assert "đã xử lý" in feat.run().message
+
+
+def test_upgraded_machine_uses_sent_folder_time(tmp_path):
+    """Máy lên từ bản cũ (chưa nhớ giờ file đã gửi): lấy giờ file mới nhất trong exports/da-gui."""
+    client = FakeClient()
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    sent = exports / "da-gui" / "2026-12-18"
+    sent.mkdir(parents=True)
+    write_export(sent / "YeuCau_20261216_110925.xlsx")
+    _age(sent / "YeuCau_20261216_110925.xlsx", 600)
+    old = exports / "YeuCau_20261216_080000.xlsx"
+    write_export(old)
+    _age(old, 3600)
+    assert "cũ hơn file đã gửi" in feat.run().message
+    assert client.created == []
+
+
+def test_dry_run_does_not_block_real_send(tmp_path):
+    """Lỗi thấy trên Q9BH1: file đã đọc thử bị coi là "đã xử lý" nên khi chuyển sang gửi thật thì không gửi."""
+    feat, exports = make(tmp_path, FakeClient(), mode="dry_run", formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().message.startswith("Chạy thử.")
+    client = FakeClient()
+    sender, _ = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    assert "mới 2" in sender.run().message
+    assert len(client.created) == 1
+
+
+def test_quantity_issues_block_the_file(tmp_path, caplog):
+    """File có hai dòng thuốc giống hệt nhau trong cùng đơn: không gửi, ghi lý do, nhờ worker báo Telegram."""
+    client = FakeClient()
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"}, block_quantity_issues=True)
+    path = write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert not result.ok
+    assert "không gửi file vì số lượng" in result.message
+    assert "kiểm tra số lượng" in result.failed_step
+    assert "lặp dòng thuốc" in result.summary
+    assert client.created == []
+    assert path.exists()  # file để nguyên trong exports
+    assert len(client.alerts) == 1 and client.alerts[0]["kind"] == "file_blocked"
+    # Telegram và nhật ký chỉ có số đếm, không có mã đơn / tên bệnh nhân
+    alert_text = json.dumps(client.alerts, ensure_ascii=False)
+    assert "1 đơn có 1 chỗ hai dòng thuốc giống hệt nhau" in alert_text
+    assert "9912" not in alert_text and "Nguyen" not in alert_text
+    events = (tmp_path / "data" / "worker-upload-log.jsonl").read_text("utf-8")
+    assert "kiem_tra_so_luong" in events and "9912" not in events
+    # Lượt sau cùng file: không báo lại mỗi phút
+    again = feat.run()
+    assert again.ok and "đã báo" in again.message
+    assert len(client.alerts) == 1 and client.created == []
+
+
+def test_quantity_issues_warn_in_dry_run(tmp_path):
+    feat, exports = make(tmp_path, FakeClient(), mode="dry_run", formats={"yeu_cau": "YEU_CAU_PHA"},
+                         block_quantity_issues=True)
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert result.ok and "1 đơn có 1 chỗ hai dòng thuốc giống hệt nhau" in result.message
+
+
+def test_alert_failure_does_not_crash(tmp_path):
+    class NoAlerts(FakeClient):
+        def send_alert(self, alert):
+            raise WorkerError("HTTP 404", 404)
+
+    feat, exports = make(tmp_path, NoAlerts(), formats={"yeu_cau": "YEU_CAU_PHA"}, block_quantity_issues=True)
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert not result.ok and "không gửi file vì số lượng" in result.message
+    assert "bao_telegram_loi" in (tmp_path / "data" / "worker-upload-log.jsonl").read_text("utf-8")
+
+
+def test_worker_warnings_are_shown(tmp_path):
+    class Warns(FakeClient):
+        def get_import_job(self, job_id):
+            resp = super().get_import_job(job_id)
+            resp["result"] = {"warnings": [{"code": "unmatched_drug", "message": "Thuốc mã 4.101 chưa có trong danh mục"}]}
+            return resp
+
+    feat, exports = make(tmp_path, Warns(), formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert result.ok and "app web báo 1 cảnh báo" in result.summary
+    ev = [e for e in _events(tmp_path) if e["su_kien"] == "worker_canh_bao"][0]
+    assert ev["ma"] == {"unmatched_drug": 1} and "message" not in json.dumps(ev)

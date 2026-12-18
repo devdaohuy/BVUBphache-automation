@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 from ..orders import view
 from ..orders.store import DrugSummary, OrderSummary
 from . import theme
+from .badges import BadgePainter
+from .theme import ROW_HEIGHT
 from .pages import Page
 from .widgets import Card, CardLabel, Chip
 
@@ -150,6 +152,9 @@ class DetailPane(tk.Frame):
         chips = self._chips
         if not chips:
             return
+        # Ô mới tạo chưa được tính kích thước thì reqwidth sai và các ô đè lên nhau: tính xong rồi mới xếp.
+        for chip in chips:
+            chip.update_idletasks()
         width = max(self.strip.winfo_width(), self.winfo_width() - 24, 400)
         x = row = 0
         for chip in chips:
@@ -252,18 +257,32 @@ class OrdersPage(_StorePage):
         row2 = ttk.Frame(bar_card.body, style="Panel.TFrame")
         row2.pack(fill="x", pady=(8, 0))
         self.only_issues = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row2, text="Chỉ đơn có trường trống", style="Switch.TCheckbutton",
+        ttk.Checkbutton(row2, text="Chỉ đơn cần xem lại (trường trống, số lượng)", style="Switch.TCheckbutton",
                         variable=self.only_issues, command=self.mark_dirty).pack(side="left")
         self.expand = tk.BooleanVar(value=True)
         ttk.Checkbutton(row2, text="Hiện dòng thuốc", style="Switch.TCheckbutton",
                         variable=self.expand, command=self._toggle_expand).pack(side="left", padx=16)
         self.count = CardLabel(row2, text="", kind="body")
         self.count.pack(side="right")
-        legend = tk.Frame(bar_card.body, bg=theme.CARD)
-        legend.pack(anchor="w", fill="x", pady=(8, 0))
-        for icon, meaning, tone in view.LEGEND_ITEMS:
-            fg, bg = theme.TONES[tone]
-            tk.Label(legend, text=icon, font=self.fonts.small, fg=fg, bg=bg, padx=6, pady=1).pack(side="left")
+        # Nhãn màu vẽ thành ảnh (ttk.Treeview không tô màu riêng từng chữ, bản 0.6 hiện ký hiệu màu đen).
+        self.badges = BadgePainter(self, self.fonts.small, ROW_HEIGHT)
+        legend_box = tk.Frame(bar_card.body, bg=theme.CARD)
+        legend_box.pack(anchor="w", fill="x", pady=(8, 0))
+        self._legend_images = []
+        per_row = (len(view.LEGEND_ITEMS) + 1) // 2  # hai hàng, khỏi bị cắt khi cửa sổ hẹp
+        legend = None
+        for i, (badge, meaning) in enumerate(view.LEGEND_ITEMS):
+            if i % per_row == 0:
+                legend = tk.Frame(legend_box, bg=theme.CARD)
+                legend.pack(anchor="w", pady=(0 if i == 0 else 4, 0))
+            img = self.badges.image([badge])
+            if img is not None:
+                self._legend_images.append(img)
+                tk.Label(legend, image=img, bg=theme.CARD, bd=0).pack(side="left")
+            else:
+                fg, bg = theme.TONES[badge[2]]
+                tk.Label(legend, text=view.badge_text(badge), font=self.fonts.small, fg=fg, bg=bg,
+                         padx=6, pady=1).pack(side="left")
             if meaning:
                 CardLabel(legend, text=meaning, kind="muted").pack(side="left", padx=(4, 12))
             else:
@@ -272,22 +291,24 @@ class OrdersPage(_StorePage):
         panes = ttk.Panedwindow(self, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(12, 0))
         table = Card(panes, padding=0)
-        cols = ("ten", "ma", "trang_thai", "khoa", "ngay", "ma_duoc")
+        cols = ("ma_don", "ten", "ma", "khoa", "ngay", "ma_duoc")
         self.tree = ttk.Treeview(table.body, columns=cols, show="tree headings", selectmode="browse")
-        self.tree.heading("#0", text="Mã đơn / nguồn", anchor="w")
-        self.tree.column("#0", width=160, stretch=False, anchor="w")
+        # Cột đầu (#0) là cột duy nhất đặt được ảnh, nên dùng cho nhãn trạng thái có màu.
+        self.tree.heading("#0", text="Trạng thái", anchor="w")
+        self.tree.column("#0", width=250, stretch=False, anchor="w", minwidth=120)
         # Mỗi giá trị một ô riêng, không gộp chữ, không xuống dòng (bản 0.6).
         # Hàng đơn (đậm) dùng chữ trước dấu "/", hàng thuốc bên dưới dùng chữ sau dấu "/".
         for col, text, width, stretch in (
+            ("ma_don", "Mã đơn  /  Nguồn", 135, False),
             ("ten", "Bệnh nhân  /  Thuốc", 230, True),
             ("ma", "Mã BN  /  Số lượng", 125, False),
-            ("trang_thai", "Trạng thái", 200, False),
             ("khoa", "Khoa  /  Hoạt chất - hàm lượng", 230, True),
             ("ngay", "Ngày y lệnh  /  Lô · Hạn dùng", 200, False),
             ("ma_duoc", "Mã dược", 80, False),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=60)
+            # cột chữ dài không co dưới 200 px (khỏi cắt tên); hẹp quá thì dùng thanh cuộn ngang
+            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=200 if stretch else 60)
         fonts = self.fonts
         self.tree.tag_configure("order", background=theme.ROW_ORDER, font=fonts.body_bold)
         self.tree.tag_configure("order_issue", background=theme.ROW_WARN, font=fonts.body_bold,
@@ -321,7 +342,7 @@ class OrdersPage(_StorePage):
         day, khoa, query = self.filters.values()
         orders = store.orders(day, khoa, query or None, limit=MAX_ORDERS + 1)
         if self.only_issues.get():
-            orders = [o for o in orders if o.issue_lines]
+            orders = [o for o in orders if o.issue_lines or o.qty_lines]
         cut = len(orders) > MAX_ORDERS
         orders = orders[:MAX_ORDERS]
         lines = store.lines_for(o.order_key for o in orders)
@@ -334,12 +355,17 @@ class OrdersPage(_StorePage):
         self._lines = lines
         self._line_by_iid.clear()
         open_rows = self.expand.get()
+        widest = 0
         for o in orders:
             iid = f"o:{o.order_key}"
+            badges = view.order_badges(o)
+            img = self.badges.image(badges)
+            widest = max(widest, img.width() if img else 0)
             self.tree.insert(
-                "", "end", iid=iid, text=f"▸ {o.ma_don or '(không có mã đơn)'}", open=open_rows,
-                values=(o.ten_bn, o.ma_bn, view.order_status(o), o.khoa, view.order_time(o), ""),
-                tags=("order_issue",) if o.issue_lines else ("order",),
+                "", "end", iid=iid, text="" if img else view.badges_text(badges), image=img or "",
+                open=open_rows,
+                values=(o.ma_don or "(không có mã đơn)", o.ten_bn, o.ma_bn, o.khoa, view.order_time(o), ""),
+                tags=("order_issue",) if (o.issue_lines or o.qty_lines) else ("order",),
             )
             for n, line in enumerate(lines.get(o.order_key, [])):
                 liid = f"l:{line.id}"
@@ -348,11 +374,17 @@ class OrdersPage(_StorePage):
                 tags = ["issue"] if line.issues else ["line"]
                 if n % 2:
                     tags.append("line_alt")
+                lbadges = view.line_badges(line, o)
+                limg = self.badges.image(lbadges)
+                widest = max(widest, limg.width() + 20 if limg else 0)
                 self.tree.insert(
-                    iid, "end", iid=liid, text=f"   {view.line_source(line)}",
-                    values=(c["ten"], c["sl"], view.line_status(line), c["hc"], c["lo"], c["ma_duoc"]),
+                    iid, "end", iid=liid, text="" if limg else view.badges_text(lbadges), image=limg or "",
+                    values=(view.line_source(line), c["ten"], c["sl"], c["hc"], c["lo"], c["ma_duoc"]),
                     tags=tags,
                 )
+        if widest:
+            # cột Trạng thái đủ rộng cho nhãn dài nhất (thêm chỗ cho mũi tên mở đơn), không đè sang cột Mã đơn
+            self.tree.column("#0", width=max(160, widest + 44))
         n_lines = sum(len(v) for v in lines.values())
         stats = store.stats()
         text = f"{len(orders)} đơn, {n_lines} dòng thuốc"

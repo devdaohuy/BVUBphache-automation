@@ -31,7 +31,7 @@ from ..core.schedule import Schedule
 from ..fileutils import content_fingerprint
 from ..state import StateStore
 from ..userlog import explain_error
-from ..worker import ehos_rows
+from ..worker import ehos_rows, quantity_checks
 from ..worker.client import WorkerClient, WorkerError, read_agent_key
 
 log = logging.getLogger(__name__)
@@ -203,10 +203,28 @@ class WorkerImport(Feature):
         path = newest_export(self.export_dir, target)
         if path is None:
             return FileResult(True, earlier or "chưa có file xuất")
+        sending = client is not None
+        if sending:
+            # Không gửi file cũ hơn file đã gửi: sau khi gửi, file mới nhất được chuyển vào exports/da-gui,
+            # nên file "mới nhất" còn lại là bản xuất cũ hơn. Gửi nó sẽ ghi dữ liệu cũ đè lên app web
+            # (lỗi thấy trên máy Q9BH1 ngày 18/12, bản 0.6).
+            last_sent = st.get("last_sent_mtime")
+            if last_sent is None:
+                last_sent = self._newest_sent_mtime(target)
+                if last_sent is not None:
+                    self.state.update(target.key, last_sent_mtime=last_sent)
+            if last_sent is not None and path.stat().st_mtime <= float(last_sent):
+                log.debug("%s: %s cũ hơn file đã gửi, bỏ qua", target.name, path.name)
+                return FileResult(True, earlier or f"{path.name} cũ hơn file đã gửi, không gửi")
         fingerprint = content_fingerprint(path)
-        if fingerprint == st.get("last_fingerprint"):
+        # Chạy thử và gửi thật nhớ riêng: file đã đọc thử vẫn được gửi khi chuyển sang gửi thật.
+        seen_key = "last_fingerprint" if sending else "last_dry_fingerprint"
+        if fingerprint == st.get(seen_key):
             log.debug("%s: %s đã xử lý, bỏ qua", target.name, path.name)
             return FileResult(True, earlier or f"{path.name} đã xử lý, không có gì mới")
+        if sending and fingerprint == st.get("blocked_fingerprint"):
+            # Đã báo một lần; chờ file xuất mới (đã sửa trên eHospital) chứ không báo lại mỗi phút.
+            return FileResult(True, earlier or f"{path.name} vẫn chưa gửi vì số lượng (đã báo)")
 
         self._acted = True
         self._current["file"] = path.name
@@ -226,17 +244,31 @@ class WorkerImport(Feature):
             kich_thuoc=path.stat().st_size,
             giay=round(time.monotonic() - read_started, 2),
         )
+        issues = quantity_checks.find_issues(parsed.rows, parsed.duplicate_rows)
+        if issues:
+            # Chỉ số đếm và số dòng Excel; không ghi mã đơn hay tên bệnh nhân.
+            self._event(
+                "kiem_tra_so_luong",
+                "loi" if (client is not None and self.cfg.block_quantity_issues) else "canh_bao",
+                so_don=len({i.ma_don for i in issues}),
+                dem=quantity_checks.count_by_kind(issues),
+                dong_excel=sorted({n for i in issues for n in i.raw_indexes})[:50],
+            )
         if client is None:
             log.info("Chạy thử %s (%s): %s", target.name, path.name, json.dumps(summary, ensure_ascii=False))
-            self.state.update(target.key, last_fingerprint=fingerprint, last_dry_run=self._now().isoformat())
+            self.state.update(target.key, last_dry_fingerprint=fingerprint, last_dry_run=self._now().isoformat())
+            note = f"; {quantity_checks.describe_counts(issues)}" if issues else ""
             return FileResult(
                 True,
-                f"đọc được {len(parsed.rows)} dòng từ {path.name}{_warn(summary)}",
-                summary=f"{target.name}: đọc được {len(parsed.rows)} dòng",
+                f"đọc được {len(parsed.rows)} dòng từ {path.name}{_warn(summary)}{note}",
+                summary=f"{target.name}: đọc được {len(parsed.rows)} dòng{note}",
             )
 
+        if issues and self.cfg.block_quantity_issues:
+            return self._block_file(target, fmt, path, fingerprint, issues, client)
+
         if not parsed.rows:
-            self.state.update(target.key, last_fingerprint=fingerprint)
+            self.state.update(target.key, last_fingerprint=fingerprint, last_sent_mtime=path.stat().st_mtime)
             self._move_sent(path)
             return FileResult(True, f"{path.name} không có dòng nào để gửi", summary=f"{target.name}: file không có dòng nào")
 
@@ -266,6 +298,7 @@ class WorkerImport(Feature):
             "format": fmt,
             "rows": len(parsed.rows),
             "sent_at": self._now().isoformat(),
+            "mtime": path.stat().st_mtime,
         }
         if duplicate == "done" or not job_id:
             self._event("trung_file", "info", job_id=job_id, ly_do="worker đã import file này rồi")
@@ -282,6 +315,46 @@ class WorkerImport(Feature):
         if not done:
             return FileResult(True, msg, summary=f"{target.name}: đã gửi, app web đang xử lý, lần sau hỏi lại")
         return FileResult(False, msg, failed_step=f"{target.name} - app web xử lý file")
+
+    def _block_file(self, target: ExportTarget, fmt: str, path: Path, fingerprint: str,
+                    issues: list, client: WorkerClient) -> FileResult:
+        """Không gửi file có chỗ có thể sai số lượng: ghi nhật ký, nhờ worker báo Telegram."""
+        counts = quantity_checks.describe_counts(issues)
+        self.state.update(target.key, blocked_fingerprint=fingerprint, blocked_file=path.name,
+                          blocked_at=self._now().isoformat())
+        self._record_blocked(target, fmt, path, issues)
+        alert = {
+            "kind": "file_blocked",
+            "title": f"App máy pha chế không gửi file {target.name}",
+            "detail": f"{counts}. Kiểm tra trên eHospital rồi xuất lại file.",
+            "fileName": path.name,
+            "format": fmt,
+        }
+        try:
+            client.send_alert(alert)
+            self._event("bao_telegram", "info", loai="file_blocked")
+        except WorkerError as exc:
+            self._event("bao_telegram_loi", "canh_bao", http=exc.status, ly_do=str(exc)[:200])
+        return FileResult(
+            False,
+            f"không gửi file vì số lượng: {path.name} có {counts}",
+            failed_step=f"{target.name} - kiểm tra số lượng trước khi gửi",
+        )
+
+    def _record_blocked(self, target: ExportTarget, fmt: str, path: Path, issues: list) -> None:
+        """Ghi file bị chặn vào lịch sử (chỉ số đếm) để trang Danh sách đơn biết."""
+        entry = {
+            "time": self._now().isoformat(timespec="seconds"),
+            "target": target.key,
+            "format": fmt,
+            "file": path.name,
+            "status": "chan",
+            "issues": quantity_checks.count_by_kind(issues),
+            "worker": urlparse(self.cfg.base_url).netloc,
+        }
+        self.history_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.history_file, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def _wait_job(self, client: WorkerClient, target: ExportTarget, pending: dict) -> tuple[bool, str]:
         """Chờ worker xử lý xong job. Trả về (xong chưa, thông báo)."""
@@ -323,6 +396,19 @@ class WorkerImport(Feature):
                 self._record(target, pending, status="xong", summary=summary, new_ma_don=new_ma_don)
                 self._finish(target, pending)
                 self._last_summary = _describe_plain(summary, len(new_ma_don))
+                warnings = _worker_warnings(result, summary)
+                if warnings:
+                    # Cảnh báo worker trả về (đề xuất: result.warnings hoặc summary.warnings, mỗi cái {code, message}).
+                    # Nhật ký dược sĩ và file sự kiện chỉ ghi số đếm và mã cảnh báo; lời đầy đủ ở log kỹ thuật.
+                    codes: dict[str, int] = {}
+                    for w in warnings:
+                        code = str(w.get("code") or "khac") if isinstance(w, dict) else "khac"
+                        codes[code] = codes.get(code, 0) + 1
+                    self._event("worker_canh_bao", "canh_bao", job_id=pending["id"], so_canh_bao=len(warnings), ma=codes)
+                    for w in warnings[:20]:
+                        log.warning("%s: app web cảnh báo: %s", target.name,
+                                    w.get("message") if isinstance(w, dict) else w)
+                    self._last_summary += f"; app web báo {len(warnings)} cảnh báo, xem trang Kỹ thuật"
                 return True, f"{pending['file']}: {_describe(summary)}"
             if status in FAILED_STATUSES:
                 error = job.get("errorText") or status
@@ -356,8 +442,29 @@ class WorkerImport(Feature):
             log.exception("Không ghi được danh sách khoa")
 
     def _finish(self, target: ExportTarget, pending: dict) -> None:
-        self.state.update(target.key, pending_job=None, last_fingerprint=pending["fingerprint"])
+        update = {"pending_job": None, "last_fingerprint": pending["fingerprint"]}
+        mtime = pending.get("mtime")
+        if mtime is None:  # job gửi từ bản cũ chưa ghi mtime
+            try:
+                mtime = Path(pending["path"]).stat().st_mtime
+            except OSError:
+                mtime = None
+        if mtime is not None:
+            update["last_sent_mtime"] = max(float(mtime), float(self.state.get(target.key).get("last_sent_mtime") or 0))
+        self.state.update(target.key, **update)
         self._move_sent(Path(pending["path"]))
+
+    def _newest_sent_mtime(self, target: ExportTarget) -> float | None:
+        """Giờ sửa của file mới nhất đã gửi (trong exports/da-gui/<ngày>/), cho máy nâng cấp từ bản cũ
+        chưa nhớ giờ này. Chuyển file giữ nguyên giờ sửa, nên đây là giờ của bản xuất đã gửi."""
+        if not self.sent_dir.exists():
+            return None
+        times = [
+            f.stat().st_mtime
+            for f in self.sent_dir.glob(f"*/{target.file_prefix}_*{target.file_ext}")
+            if f.is_file()
+        ]
+        return max(times, default=None)
 
     # ------------------------------------------------------------- tiện ích
     def _event(self, name: str, level: str, **fields) -> None:
@@ -481,6 +588,13 @@ def _seconds_since(iso: str | None, now: datetime) -> float | None:
         return round((now - datetime.fromisoformat(iso)).total_seconds(), 1)
     except ValueError:
         return None
+
+
+def _worker_warnings(result, summary) -> list:
+    for source in (result, summary):
+        if isinstance(source, dict) and isinstance(source.get("warnings"), list):
+            return source["warnings"]
+    return []
 
 
 def _warn(summary: dict) -> str:

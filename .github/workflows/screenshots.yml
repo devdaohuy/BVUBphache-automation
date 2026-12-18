@@ -1,0 +1,38 @@
+name: Chụp ảnh giao diện (Windows)
+
+# Bấm chạy tay trên nhánh cần duyệt: tạo dữ liệu giả, mở app từ mã nguồn trên Windows, chụp các trang.
+# Ảnh nằm trong mục Artifacts của lần chạy (giữ 7 ngày). Không dùng dữ liệu thật, không gửi gì đi đâu.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Đặt màn hình 1920x1080
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: python -m pip install -r requirements.txt
+      - name: Tạo dữ liệu giả
+        run: python tools/screenshots/make_demo.py . demo
+      - name: Chụp ảnh
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD\src"
+          Push-Location demo
+          python ..\tools\screenshots\shoot.py ..\shots
+          Pop-Location
+          Get-ChildItem shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anh-chup-giao-dien
+          path: shots/
+          retention-days: 7

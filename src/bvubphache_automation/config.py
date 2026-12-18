@@ -132,6 +132,9 @@ class WorkerImportSection:
     poll_interval_seconds: float = 3
     keep_days: int = 30
     max_failures_before_alert: int = 2
+    # true = file có hai dòng thuốc giống hệt nhau, hoặc cùng mã thuốc khác liều trong cùng một đơn thì không gửi,
+    # ghi nhật ký và nhờ worker báo Telegram (bản 0.7). false = vẫn gửi, chỉ ghi cảnh báo.
+    block_quantity_issues: bool = True
     # key màn hình bên [ehos_export.targets] -> loại file trên worker
     formats: tuple[tuple[str, str], ...] = (("yeu_cau", "YEU_CAU_PHA"), ("da_pha", "DA_PHA"))
 
@@ -315,6 +318,7 @@ def _parse_worker_import(raw: dict) -> WorkerImportSection:
         poll_interval_seconds=max(0.5, float(_get(raw, "poll_interval_seconds", 3, (int, float), where))),
         keep_days=_get(raw, "keep_days", default.keep_days, int, where),
         max_failures_before_alert=max(1, _get(raw, "max_failures_before_alert", 2, int, where)),
+        block_quantity_issues=_get(raw, "block_quantity_issues", default.block_quantity_issues, bool, where),
         formats=tuple(formats),
     )
 
