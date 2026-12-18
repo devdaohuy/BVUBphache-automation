@@ -170,4 +170,24 @@ def _configure_styles(root: tk.Tk, fonts: Fonts) -> None:
     style.configure("Treeview", rowheight=ROW_HEIGHT, font=fonts.body)
     style.configure("Treeview.Heading", font=fonts.body_bold, foreground=MUTED)
     style.map("Treeview", background=[("selected", SELECT_BG)], foreground=[("selected", TEXT)])
+    _flat_tree_field(style)
     style.configure("Chip.TLabel", background=CARD, font=fonts.small, **flat_card)
+
+
+def _flat_tree_field(style: ttk.Style) -> None:
+    """Nền bảng (Treeview.field) tô một màu thay vì ảnh khung bo góc của Sun Valley.
+
+    Ảnh đó bị kéo giãn phủ cả bảng và vẽ lại mỗi bước cuộn: trên Windows một bước cuộn trang Danh sách đơn
+    (325 đơn, 985 dòng) mất khoảng 60 ms, tô một màu chỉ còn khoảng 15 ms (bản 0.7.3, đo bằng tools/bench/scroll.py).
+    Bảng vẫn nằm trong khung thẻ trắng nên nhìn gần như cũ. Lỗi gì thì giữ nguyên nền của theme.
+    """
+    try:
+        if "Flat.field" not in style.element_names():
+            style.element_create("Flat.field", "from", "default")
+        layout = style.layout("Treeview")
+        if layout and layout[0][0] == "Treeview.field":
+            style.layout("Treeview", [("Flat.field", layout[0][1])] + list(layout[1:]))
+        style.configure("Treeview", fieldbackground=CARD, borderwidth=0, bordercolor=CARD,
+                        lightcolor=CARD, darkcolor=CARD)
+    except tk.TclError:
+        pass
