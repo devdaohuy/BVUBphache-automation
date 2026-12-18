@@ -11,7 +11,7 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   Telegram (`/integrations/automation/alerts`). Cùng file đó không báo lại lần hai. Tắt bằng
   `block_quantity_issues = false` trong `[worker_import]`. Chạy thử chỉ ghi cảnh báo, không chặn.
 - Danh sách đơn: nhãn trạng thái có màu giống chú thích (trước đây Windows vẽ biểu tượng màu đen), cột
-  "Trạng thái" nằm đầu bảng; thêm nhãn "⚠ Số lượng" và ô lọc "Chỉ đơn cần xem lại (trường trống, số lượng)".
+  "Trạng thái" nằm cuối bảng bên phải, tự giãn vừa nhãn dài nhất, hai cột tên và khoa chia phần còn lại; thêm nhãn "⚠ Số lượng" và ô lọc "Chỉ đơn cần xem lại (trường trống, số lượng)".
   Dòng thuốc chỉ hiện trạng thái gửi khi khác với đơn. "Gửi?" đổi thành "Đã gửi" (file gửi bằng bản cũ, chưa rõ
   gửi lên máy chủ nào). Dùng thư viện Pillow (giấy phép HPND, miễn phí) để vẽ nhãn.
 - Không bao giờ gửi file cũ hơn file đã gửi gần nhất (máy đã nâng cấp thì lấy giờ file trong `exports/da-gui/`).
