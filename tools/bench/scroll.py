@@ -75,8 +75,7 @@ def run(self):
                 f" (vẽ nhãn trạng thái {spent['badges'] / n * 1000:.1f} ms)")
         # cùng bảng nhưng tắt nhãn trạng thái: phần còn lại là Treeview tự vẽ
         bc.BadgeColumn.refresh = lambda self: None
-        for lab in p.status_col._labels:
-            lab.place_forget()
+        p.status_col._hide()
         p.tree.yview_moveto(0)
         r.update()
         t = steps(p, 120, 3)
@@ -100,6 +99,18 @@ def run(self):
             r.update()
             reloads.append(time.perf_counter() - t)
         say(f"Vẽ lại cả bảng: trung bình {sum(reloads) / len(reloads) * 1000:.0f} ms, chậm nhất {max(reloads) * 1000:.0f} ms")
+        # so sánh: cùng bảng, tắt nhãn, giao diện mặc định của Tk thay vì Sun Valley (chỉ để đo)
+        try:
+            from tkinter import ttk
+            st = ttk.Style(r)
+            st.theme_use("vista" if "vista" in st.theme_names() else "clam")
+            bc.BadgeColumn.refresh = lambda self: None
+            p.status_col._hide()
+            r.update()
+            t = steps(p, 120, 3)
+            say(f"Cuộn 3 dòng, tắt nhãn, giao diện mặc định {st.theme_use()}: trung bình {sum(t) / len(t) * 1000:.1f} ms")
+        except Exception as e:  # noqa: BLE001
+            say(f"Không đo được giao diện mặc định: {e}")
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         r.destroy()
 
