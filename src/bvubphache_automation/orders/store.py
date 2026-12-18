@@ -91,6 +91,26 @@ CREATE TABLE IF NOT EXISTS web_status (
     checked_at TEXT NOT NULL,
     worker TEXT NOT NULL DEFAULT ''
 );
+-- In nhãn (bản 0.8). STT pha chế và dịch vụ/BHYT do khoa dược nhập trong app, mỗi mã đơn một dòng.
+CREATE TABLE IF NOT EXISTS label_input (
+    ma_don TEXT PRIMARY KEY,
+    stt TEXT NOT NULL DEFAULT '',
+    dich_vu INTEGER,                 -- 1 dịch vụ, 0 BHYT, NULL chưa chọn
+    updated_at TEXT NOT NULL
+);
+-- Sổ in nhãn của app: chống in lại một đơn, ghi đơn bị chặn / cần in tay. Mỗi mã đơn một dòng.
+CREATE TABLE IF NOT EXISTS label_jobs (
+    ma_don TEXT PRIMARY KEY,
+    state TEXT NOT NULL,             -- printed | blocked | manual | web_printed | failed | preview
+    reason TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    labels INTEGER NOT NULL DEFAULT 0,
+    printed_at TEXT,
+    reported_at TEXT,                -- đã báo worker "đã in" lúc nào (NULL = chưa báo được)
+    alerted_at TEXT,                 -- đã nhờ worker báo Telegram lúc nào (đơn bị chặn)
+    attempts INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -436,6 +456,121 @@ class OrderStore:
                 marks = ",".join("?" * len(chunk))
                 for r in self._conn.execute(f"SELECT * FROM web_status WHERE ma_don IN ({marks})", chunk):
                     out[r["ma_don"]] = r
+        return out
+
+    # ------------------------------------------------------------------ in nhãn (bản 0.8)
+    def set_label_input(self, ma_don: str, stt: str, dich_vu: bool | None, now: datetime | None = None) -> None:
+        at = (now or datetime.now()).isoformat(timespec="seconds")
+        dv = None if dich_vu is None else int(bool(dich_vu))
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO label_input(ma_don, stt, dich_vu, updated_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(ma_don) DO UPDATE SET stt = excluded.stt, dich_vu = excluded.dich_vu,"
+                " updated_at = excluded.updated_at",
+                (str(ma_don), str(stt or "").strip(), dv, at),
+            )
+            self.revision += 1
+
+    def label_inputs(self, ma_dons: Iterable[str]) -> dict[str, tuple[str, bool | None]]:
+        codes = [m for m in dict.fromkeys(ma_dons) if m]
+        out: dict[str, tuple[str, bool | None]] = {}
+        with self._lock:
+            for start in range(0, len(codes), 500):
+                chunk = codes[start : start + 500]
+                marks = ",".join("?" * len(chunk))
+                for r in self._conn.execute(f"SELECT * FROM label_input WHERE ma_don IN ({marks})", chunk):
+                    out[r["ma_don"]] = (r["stt"], None if r["dich_vu"] is None else bool(r["dich_vu"]))
+        return out
+
+    def label_jobs(self, ma_dons: Iterable[str]) -> dict[str, sqlite3.Row]:
+        codes = [m for m in dict.fromkeys(ma_dons) if m]
+        out: dict[str, sqlite3.Row] = {}
+        with self._lock:
+            for start in range(0, len(codes), 500):
+                chunk = codes[start : start + 500]
+                marks = ",".join("?" * len(chunk))
+                for r in self._conn.execute(f"SELECT * FROM label_jobs WHERE ma_don IN ({marks})", chunk):
+                    out[r["ma_don"]] = r
+        return out
+
+    def label_job(self, ma_don: str) -> sqlite3.Row | None:
+        return self.label_jobs([ma_don]).get(ma_don)
+
+    def set_label_job(self, ma_don: str, state: str, now: datetime | None = None, **fields: Any) -> None:
+        """Ghi trạng thái in nhãn của một đơn. fields: reason, detail, labels, printed_at, reported_at, alerted_at,
+        attempts (số) hoặc add_attempt=True."""
+        at = (now or datetime.now()).isoformat(timespec="seconds")
+        allowed = ("reason", "detail", "labels", "printed_at", "reported_at", "alerted_at", "attempts")
+        add_attempt = bool(fields.pop("add_attempt", False))
+        unknown = set(fields) - set(allowed)
+        if unknown:
+            raise ValueError(f"không có cột {sorted(unknown)}")
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO label_jobs(ma_don, state, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(ma_don) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
+                (str(ma_don), state, at),
+            )
+            for key, value in fields.items():
+                self._conn.execute(f"UPDATE label_jobs SET {key} = ? WHERE ma_don = ?", (value, str(ma_don)))
+            if add_attempt:
+                self._conn.execute("UPDATE label_jobs SET attempts = attempts + 1 WHERE ma_don = ?", (str(ma_don),))
+            if state == "printed" and fields.get("printed_at"):
+                self._conn.execute(
+                    "UPDATE lines SET printed_at = ? WHERE ma_don = ? AND printed_at IS NULL",
+                    (fields["printed_at"], str(ma_don)),
+                )
+            self.revision += 1
+
+    def clear_label_job(self, ma_don: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM label_jobs WHERE ma_don = ?", (str(ma_don),))
+            self.revision += 1
+
+    def unreported_prints(self) -> list[sqlite3.Row]:
+        """Đơn app đã in mà chưa báo được worker (để báo lại)."""
+        with self._lock:
+            return self._conn.execute(
+                "SELECT * FROM label_jobs WHERE state = 'printed' AND reported_at IS NULL ORDER BY printed_at"
+            ).fetchall()
+
+    def label_orders(self, day: str) -> list[dict[str, Any]]:
+        """Các đơn có mã đơn của một ngày (ngày y lệnh hoặc ngày pha), để in nhãn: [{ma_don, order_key, khoa,
+        ten_bn, ma_bn, ngay_y_lenh_text, first_seen}], mới trước."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ma_don, MAX(order_key) AS order_key, MAX(khoa) AS khoa, MAX(ten_bn) AS ten_bn,"
+                " MAX(ma_bn) AS ma_bn, MIN(NULLIF(ngay_y_lenh_text, '')) AS ngay_y_lenh_text,"
+                " MIN(first_seen) AS first_seen FROM lines"
+                " WHERE ma_don <> '' AND (ngay_y_lenh = ? OR ngay_pha = ?)"
+                " GROUP BY ma_don ORDER BY first_seen DESC, ma_don DESC",
+                (day, day),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def label_lines(self, ma_don: str) -> list[Any]:
+        """Các dòng thuốc của một đơn, dạng printing.label_rules.LabelLine."""
+        from ..printing.label_rules import LabelLine
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM lines WHERE ma_don = ? ORDER BY format DESC, id", (str(ma_don),)
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                row = json.loads(r["row_json"] or "{}")
+            except ValueError:
+                row = {}
+            out.append(
+                LabelLine(
+                    format=r["format"], ma_don=r["ma_don"], khoa=r["khoa"], ten_bn=r["ten_bn"], ma_bn=r["ma_bn"],
+                    ngay_sinh=str(row.get("NgaySinh") or ""), ma_thuoc=r["ma_thuoc"], ten_thuoc=r["ten_thuoc"],
+                    hoat_chat=str(row.get("HoatChat") or ""), ham_luong=str(row.get("HamLuong") or ""),
+                    don_vi=r["don_vi"], so_luong=r["lieu_dung"], so_lo=r["so_lo"], han_dung=r["han_dung"],
+                    ngay_pha=r["ngay_pha"],
+                )
+            )
         return out
 
     # ------------------------------------------------------------------ đọc cho màn hình

@@ -4,6 +4,24 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.8.0
+- In nhãn tự động theo đơn thật (giai đoạn 4), theo flow anh Huy chốt 18/12: in bằng mẫu nhãn của app, tra app web
+  ngay trước khi in, đơn web đã in nhãn thì bỏ qua, đơn chưa in thì in rồi báo worker là đã in từ app auto
+  (`POST /integrations/automation/printed`, `source = "automation_app"`).
+  - Trang mới **In nhãn**: đơn hôm nay, ô STT pha chế và Dịch vụ / BHYT (khoa dược nhập), xem trước nhãn, nút
+    "In lại / Xét lại". Mặc định chờ nhập đủ STT và dịch vụ mới in (`require_stt`, `require_dich_vu`).
+  - Chặn đơn có hai thuốc cùng hoạt chất khác biệt dược: không in, ghi "Bị chặn", nhờ worker báo Telegram
+    (`label_blocked`, không có tên bệnh nhân). Cùng biệt dược khác hàm lượng vẫn in.
+  - Chỉ in đơn của khoa đang bật "In tự động". Đơn nhiều thuốc có dung môi, đơn không đọc được hàm lượng: ghi
+    "Cần in tay trên web". Liều trên nhãn là tổng hàm lượng các lọ; lô, hạn dùng lấy từ file Đã pha nếu có.
+  - Sổ in nhãn (bảng `label_jobs`, `label_input` trong `data/don-pha-che.sqlite3`) giữ đơn đã in để không in lại,
+    kể cả khi chưa báo được web (lượt sau báo lại). App tắt ngang lúc đang in thì đơn thành "Chưa rõ đã in chưa",
+    không tự in lại. Máy in lỗi 3 lần thì dừng đơn đó và báo (`label_print_failed`).
+  - `[label_printer] enabled = false` (mặc định, Q9BH1 đang để vậy): chỉ dựng nhãn để xem trước, không in, không
+    tra, không báo web. Cấu hình mới: `require_stt`, `require_dich_vu`, `poll_seconds`, `agent_name`.
+  - Worker staging đã nhận báo in từ app từ 18/12 (migration 0095, xem `docs/automation-labels/worker-api.md`):
+    tăng số lần in, ghi nguồn in `automation_app`, chỉ điền STT/dịch vụ khi web còn trống. Production chưa đổi.
+
 ### Bản 0.7.3
 - Trang Danh sách đơn có nhãn **✓ Có trên web** / **✗ Chưa có trên web**. Khi đang gửi thật, sau mỗi lượt gửi app
   hỏi app web (`POST /integrations/automation/orders/lookup`, chỉ đọc) các đơn của 3 ngày y lệnh gần nhất: mỗi

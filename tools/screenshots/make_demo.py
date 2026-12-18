@@ -56,7 +56,18 @@ missing = ma_18[2::4]
 found = {m: {"trangThai": "Đợi", "soThuoc": 2, "soLanInNhan": 0} for m in ma_18 if m not in missing}
 store = OrderStore(demo / "data" / DB_NAME)
 store.save_web_status(found, missing, "bvubphache-worker-staging.bvubphache.workers.dev", datetime(2026, 12, 18, 8, 5))
+# trang In nhãn: DS đã nhập STT / dịch vụ cho một số đơn, vài đơn đã in (dữ liệu giả)
+for i, m in enumerate(ma_18[:10]):
+    store.set_label_input(m, str(90 + i), i % 3 != 2, now=datetime(2026, 12, 18, 8, 10))
+store.set_label_job(ma_18[3], "printed", datetime(2026, 12, 18, 8, 12), printed_at="2026-12-18T08:12:05+07:00",
+                    reported_at="2026-12-18T08:12:06", labels=1)
+store.set_label_job(ma_18[4], "web_printed", datetime(2026, 12, 18, 8, 12), reason="Web báo đã in nhãn")
 store.close() if hasattr(store, "close") else None
+from bvubphache_automation.settings import SettingsStore
+st = SettingsStore(demo / "data" / "settings.json")
+for k in KHOA:
+    st.add_khoa(k)
+    st.set_auto_print(k, k != KHOA[1])
 print("web_status:", len(found), "found,", len(missing), "missing")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")
