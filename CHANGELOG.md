@@ -4,6 +4,14 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.7.1 (nhánh feature/khong-gui-lap)
+- Không gửi lại file có cùng dữ liệu với file đã gửi. eHospital mỗi lần xuất lại đổi phần đầu báo cáo (giờ in), nên
+  bản 0.7.0 coi là file mới và gửi lại file Đã pha mỗi 5 phút (worker trả "đã import file này rồi", không trùng
+  nhưng tốn đường truyền). Giờ app so dữ liệu các dòng, giống thì chuyển file vào `exports/da-gui/`, ghi sự kiện
+  `khong_doi`. Máy lên từ 0.7.0 sẽ gửi lại một lần đầu để nhớ dữ liệu đã gửi.
+- Danh sách đơn: ô "Ngày y lệnh" đi theo ngày mới nhất khi có ngày mới (trước đây giữ mãi ngày lúc mở app), trừ khi
+  người dùng đã chọn một ngày cũ hơn. Danh sách ngày không còn tự đóng khi kho đơn đọc file mới lúc đang mở.
+
 ### Bản 0.7 (nhánh feature/bao-don-worker)
 - Kiểm tra số lượng trước khi gửi lên app web: trong một đơn có hai dòng thuốc giống hệt nhau (app web chỉ giữ một
   dòng) hoặc cùng mã thuốc, cùng số lô mà khác liều (dòng sau đè dòng trước). Gặp thì **không gửi file đó**, ghi

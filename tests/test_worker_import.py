@@ -561,3 +561,37 @@ def test_worker_warnings_are_shown(tmp_path):
     assert result.ok and "app web báo 1 cảnh báo" in result.summary
     ev = [e for e in _events(tmp_path) if e["su_kien"] == "worker_canh_bao"][0]
     assert ev["ma"] == {"unmatched_drug": 1} and "message" not in json.dumps(ev)
+
+
+def _reexport(src, dst, stamp):
+    """Giả lần eHospital xuất lại cùng dữ liệu: chỉ phần đầu báo cáo (giờ in) đổi."""
+    wb = openpyxl.load_workbook(src)
+    ws = wb.worksheets[0]
+    ws.cell(row=2, column=8).value = f"Ngày in: {stamp}"
+    wb.save(dst)
+    return dst
+
+
+def test_same_rows_reexported_are_not_resent(tmp_path):
+    """Lỗi thấy trên Q9BH1 (0.7.0): file Đã pha xuất lại mỗi 5 phút, dữ liệu y hệt, app vẫn gửi lại."""
+    client = FakeClient()
+    feat, exports = make(tmp_path, client, formats={"da_pha": "DA_PHA"})
+    first = _reexport(DA_PHA, exports / "DaPha_20261218_120948.xlsx", "18/12/2026 12:09")
+    _age(first, 600)
+    assert "mới 2" in feat.run().message
+    second = _reexport(DA_PHA, exports / "DaPha_20261218_121348.xlsx", "18/12/2026 12:13")
+    _age(second, 60)
+    result = feat.run()
+    assert "giống dữ liệu đã gửi" in result.message
+    assert len(client.created) == 1
+    assert not second.exists()  # chuyển vào da-gui như file đã gửi
+    assert len(list((exports / "da-gui").glob("*/*.xlsx"))) == 2
+    assert any(e["su_kien"] == "khong_doi" for e in _events(tmp_path))
+    # Có dòng mới thì gửi bình thường.
+    wb = openpyxl.load_workbook(DA_PHA)
+    ws = wb.worksheets[0]
+    ws.cell(row=13, column=6).value = "9912169999"
+    third = exports / "DaPha_20261218_121848.xlsx"
+    wb.save(third)
+    feat.run()
+    assert len(client.created) == 2

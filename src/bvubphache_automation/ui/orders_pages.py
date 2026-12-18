@@ -48,11 +48,38 @@ class FilterBar(ttk.Frame):
         CardLabel(self, text="Tìm", kind="muted").pack(side="left")
         entry = ttk.Entry(self, textvariable=self.query, width=26)
         entry.pack(side="left", padx=(6, 0))
-        self.day_box.bind("<<ComboboxSelected>>", lambda _e: self.on_change())
+        self.day_box.bind("<<ComboboxSelected>>", lambda _e: self._on_day_picked())
         self.khoa_box.bind("<<ComboboxSelected>>", lambda _e: self.on_change())
         self._after = None
         self.query.trace_add("write", lambda *_: self._debounce())
         self._initialized = False
+        # Chưa tự chọn ngày (hoặc chọn đúng ngày mới nhất) thì ô ngày đi theo ngày mới nhất: sang ngày
+        # mới là thấy đơn hôm nay. Bản 0.7.0 giữ mãi ngày lúc mở app (Q9BH1 18/12 vẫn để 16/12).
+        self._follow_latest = not default_all_days
+        self._pending: tuple | None = None
+
+    def _on_day_picked(self) -> None:
+        values = list(self.day_box.cget("values") or ())
+        self._follow_latest = len(values) > 1 and self.day.get() == values[1]
+        self.on_change()
+
+    @staticmethod
+    def _popdown_open(box: ttk.Combobox) -> bool:
+        """Danh sách thả xuống đang mở thì không đổi values, vì đổi lúc đó làm danh sách đóng lại
+        (trên Q9BH1 bấm ô ngày mà danh sách không hiện, do kho đơn đọc file mới gần như liên tục)."""
+        try:
+            popdown = box.tk.call("ttk::combobox::PopdownWindow", box)
+            return bool(int(box.tk.call("winfo", "ismapped", popdown)))
+        except (tk.TclError, ValueError):
+            return False
+
+    def _retry_pending(self) -> None:
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            before = self.day.get()
+            self.set_options(*pending)
+            if self.day.get() != before:
+                self.on_change()
 
     def _debounce(self) -> None:
         if self._after is not None:
@@ -60,6 +87,12 @@ class FilterBar(ttk.Frame):
         self._after = self.after(300, self.on_change)
 
     def set_options(self, days: list[tuple[str, int]], khoa: list[str]) -> None:
+        if self._popdown_open(self.day_box) or self._popdown_open(self.khoa_box):
+            first = self._pending is None
+            self._pending = (days, khoa)
+            if first:
+                self.after(800, self._retry_pending)
+            return
         options = [view.ALL_DAYS]
         self._day_map = {view.ALL_DAYS: None}
         for iso, count in days:
@@ -67,11 +100,14 @@ class FilterBar(ttk.Frame):
             options.append(label)
             self._day_map[label] = iso
         current_iso = self._day_map.get(self.day.get(), "__keep__")
-        self.day_box.configure(values=options)
-        if not self._initialized and days:
+        if tuple(self.day_box.cget("values") or ()) != tuple(options):
+            self.day_box.configure(values=options)
+        if days and (not self._initialized or self._follow_latest) and not self.default_all_days:
             self._initialized = True
-            if not self.default_all_days:
+            if self.day.get() != options[1]:
                 self.day.set(options[1])  # ngày mới nhất
+        elif not self._initialized and days:
+            self._initialized = True
         elif self.day.get() not in self._day_map:
             # nhãn đổi vì số đơn đổi: giữ đúng ngày đang chọn
             match = next((lbl for lbl, iso in self._day_map.items() if iso == current_iso), None)
@@ -79,7 +115,8 @@ class FilterBar(ttk.Frame):
             match = match or next((lbl for lbl, iso in self._day_map.items() if iso and iso == label_iso), None)
             self.day.set(match or view.ALL_DAYS)
         khoa_options = [view.ALL_KHOA] + [k or "(không có khoa)" for k in khoa]
-        self.khoa_box.configure(values=khoa_options)
+        if tuple(self.khoa_box.cget("values") or ()) != tuple(khoa_options):
+            self.khoa_box.configure(values=khoa_options)
         if self.khoa.get() not in khoa_options:
             self.khoa.set(view.ALL_KHOA)
 
