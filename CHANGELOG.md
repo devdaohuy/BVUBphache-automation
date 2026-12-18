@@ -4,6 +4,24 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.7.3 (nhánh feature/tren-web)
+- Trang Danh sách đơn có nhãn **✓ Có trên web** / **✗ Chưa có trên web**. Khi đang gửi thật, sau mỗi lượt gửi app
+  hỏi app web (`POST /integrations/automation/orders/lookup`, chỉ đọc) các đơn của 3 ngày y lệnh gần nhất: mỗi
+  5 phút, và ngay sau khi gửi có đơn mới. Kết quả lưu trong bảng `web_status` của `data/don-pha-che.sqlite3`.
+  Khung chi tiết đơn có ô "Trên app web" (trạng thái trên web, số lần in nhãn). Thêm công tắc "Chỉ đơn chưa có
+  trên web". Đầu trang ghi lần tra gần nhất, hoặc "Không tra được" nếu app web lỗi (việc gửi vẫn chạy).
+  Cấu hình `[worker_import] lookup_web`, `lookup_minutes`, `lookup_days`. Log chỉ ghi số đếm, không ghi mã đơn.
+- Nhật ký dược sĩ dễ đọc hơn (anh Huy thấy còn kiểu dev sau lần chạy thử 18/12):
+  - Cửa sổ trạng thái nhỏ chỉ hiện dòng tiến độ viết cho dược sĩ ("Đang gửi file Yêu cầu pha lên app web bản
+    thử", "Bước 3/23: ...") và các mục Nhật ký, không còn dòng JSON `[gui-worker]`, job, mã HTTP.
+  - Kết quả gửi tính theo đơn: "Gửi đơn lên app BVUBphache: Yêu cầu pha có 3 đơn mới (gửi lên app web bản thử)".
+    Không còn "dòng đã có", "xem trang Kỹ thuật". Lượt không có gì mới (file không đổi, app web đã có file)
+    không ghi Nhật ký nữa.
+  - Lưu ý của app web viết thành lời (thuốc dược sĩ đã sửa tay, cùng thuốc khác liều, dòng lặp trong file).
+  - "Lấy file Excel từ eHospital: đã lấy file Yêu cầu pha, Đã pha". Bỏ tên file khỏi Nhật ký Danh sách đơn. Lỗi
+    phím tắt không còn mã lỗi Windows.
+- Log dev ghi "Đã bấm Save kiểu ..." ở mức INFO.
+
 ### Bản 0.7.2 (nhánh feature/bam-save-chac)
 - Bấm nút Save trong hộp lưu file của eHospital chắc hơn. Trước đây app bấm chuột thật vào nút, nên trượt khi hộp
   nằm lệch khỏi màn hình (Q9BH1 ngày 18/12 tự hạ xuống 1024x768, mọi lần bấm Save đều không ăn). Giờ app bấm qua

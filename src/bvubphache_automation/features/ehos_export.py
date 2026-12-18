@@ -17,7 +17,7 @@ from ..config import EhosExportSection, ExportTarget
 from ..core.feature import Feature, FeatureResult
 from ..core.schedule import Schedule
 from ..ehos.driver import EhosDriver, NotConfiguredError, StepError, StoppedError
-from ..userlog import explain_error
+from ..userlog import explain_error, progress
 from ..fileutils import (
     cleanup_old_files,
     content_fingerprint,
@@ -127,10 +127,8 @@ class AutoExportExcelEhos(Feature):
             result.summary = "không có gì mới trên eHospital"
             result.quiet = True
             return
-        text = "có file mới: " + ", ".join(new)
-        if same:
-            text += "; không đổi: " + ", ".join(same)
-        result.summary = text
+        # "Lấy file Excel từ eHospital: đã lấy file Yêu cầu pha, Đã pha". File không đổi thì không nhắc.
+        result.summary = "đã lấy file " + ", ".join(new)
 
     def _export_target(self, driver: EhosDriver, target: ExportTarget) -> TargetResult:
         if not target.steps:
@@ -144,6 +142,7 @@ class AutoExportExcelEhos(Feature):
                 return TargetResult(False, "dừng vì người dùng tắt chức năng", stopped=True)
             output = make_export_path(self.export_dir, target.file_prefix, target.file_ext, self._now())
             log.debug("Đang xuất %s (lần %d/%d)", target.name, attempt, attempts)
+            progress(f"Đang lấy file {target.name} từ eHospital" + (f" (thử lại lần {attempt})" if attempt > 1 else ""))
             try:
                 produced = driver.run_steps(target.steps, output) or output
             except NotConfiguredError as exc:

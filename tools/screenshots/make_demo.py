@@ -41,6 +41,23 @@ hist = {"time": "2026-12-17T16:05:00", "target": "yeu_cau", "format": "YEU_CAU_P
         "file": "YeuCau_20261217_160000.xlsx", "rows": 70, "job_id": "job-demo", "status": "xong",
         "new_ma_don": ["9912170001", "9912170002"], "worker": "bvubphache-worker-staging.bvubphache.workers.dev"}
 (demo/"data/import-history.jsonl").write_text(json.dumps(hist) + "\n", encoding="utf-8")
+# kết quả tra app web giả cho ngày 18/12: phần lớn đơn đã có trên web, vài đơn chưa có
+sys.path.insert(0, str(repo / "src"))
+from bvubphache_automation.orders.store import DB_NAME, OrderStore
+ma_18 = []
+for f, col in (("YeuCau_20261218_080000.xlsx", "H"), ("DaPha_20261218_080000.xlsx", "F")):
+    ws = openpyxl.load_workbook(demo / "exports" / f).worksheets[0]
+    for r in range(13, ws.max_row + 1):
+        v = ws[f"{col}{r}"].value
+        v = str(v) if isinstance(v, (int, float)) else v
+        if isinstance(v, str) and v.startswith("991218") and v not in ma_18:
+            ma_18.append(v)
+missing = ma_18[2::4]
+found = {m: {"trangThai": "Đợi", "soThuoc": 2, "soLanInNhan": 0} for m in ma_18 if m not in missing}
+store = OrderStore(demo / "data" / DB_NAME)
+store.save_web_status(found, missing, "bvubphache-worker-staging.bvubphache.workers.dev", datetime(2026, 12, 18, 8, 5))
+store.close() if hasattr(store, "close") else None
+print("web_status:", len(found), "có,", len(missing), "chưa có")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")
 cfg = cfg.replace("start_paused = false", "start_paused = true")

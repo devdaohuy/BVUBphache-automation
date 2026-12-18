@@ -14,7 +14,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .userlog import USER_FILE_PREFIX, UserEventFormatter, UserLogHandler, has_user_event
+from .userlog import (
+    USER_FILE_PREFIX,
+    PharmacistLineFormatter,
+    UserEventFormatter,
+    UserLogHandler,
+    for_pharmacist,
+    has_user_event,
+)
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -122,8 +129,10 @@ def make_activity_handler(capacity: int = 200) -> MemoryLogHandler:
     """
     handler = MemoryLogHandler(capacity)
     handler.setLevel(logging.DEBUG)
-    handler.addFilter(lambda record: record.name.startswith(APP_LOGGER))
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    # Chỉ dòng tiến độ viết cho dược sĩ và mục nhật ký dược sĩ. Bản 0.7.2 hiện cả log kỹ thuật
+    # (ví dụ dòng JSON "[gui-worker] ..." khi gửi lên app web), anh Huy thấy còn kiểu dành cho dev.
+    handler.addFilter(for_pharmacist)
+    handler.setFormatter(PharmacistLineFormatter())
     return handler
 
 

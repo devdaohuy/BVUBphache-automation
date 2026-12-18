@@ -1,4 +1,4 @@
 """BVUBphache-automation: tự động hóa phòng pha chế BV Ung Bướu."""
 
 APP_NAME = "BVUBphache-automation"
-__version__ = "0.7.2.dev1"
+__version__ = "0.7.3.dev1"

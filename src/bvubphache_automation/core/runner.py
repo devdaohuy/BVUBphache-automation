@@ -246,6 +246,7 @@ class JobRunner:
         started = self._now()
         t0 = time.monotonic()
         log.info("Bắt đầu %s%s", f.name, " (chạy ngay)" if manual else "")
+        userlog.progress(f"Bắt đầu: {f.display_name}")
         try:
             result = f.run()
         except Exception as exc:

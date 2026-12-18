@@ -63,6 +63,33 @@ def user_event(kind: str, title: str, *, step: str = "", advice: str = "", featu
     return event
 
 
+PROGRESS_LOGGER = "bvubphache_automation.tien_do"
+
+
+def progress(text: str) -> None:
+    """Một dòng tiến độ cho cửa sổ trạng thái nhỏ (dược sĩ thấy), ví dụ "Đang gửi file Yêu cầu pha lên app web".
+
+    Không vào nhật ký dược sĩ (khỏi dài), chỉ hiện ở cửa sổ nhỏ và log kỹ thuật (mức DEBUG). Viết bằng lời dễ
+    hiểu, không có mã đơn, tên bệnh nhân, mã HTTP hay tên đường API.
+    """
+    logging.getLogger(PROGRESS_LOGGER).debug("%s", " ".join(text.split()), extra={"progress": True})
+
+
+def for_pharmacist(record: logging.LogRecord) -> bool:
+    """Dòng này dược sĩ được thấy ở cửa sổ trạng thái nhỏ: dòng tiến độ hoặc mục nhật ký dược sĩ."""
+    return bool(getattr(record, "progress", False)) or _has_event(record)
+
+
+class PharmacistLineFormatter(logging.Formatter):
+    """Cửa sổ nhỏ: mục nhật ký hiện đúng câu dễ hiểu (bỏ tiền tố [nhat-ky]), dòng tiến độ giữ nguyên."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        event = getattr(record, "user_event", None)
+        if isinstance(event, UserEvent):
+            return event.title
+        return record.getMessage()
+
+
 # ---------------------------------------------------------------- giải thích lỗi
 
 # (mẫu tìm trong lỗi kỹ thuật, lý do dễ hiểu, cách xử lý). Mẫu đầu tiên khớp được dùng.

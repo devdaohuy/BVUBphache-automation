@@ -30,7 +30,7 @@ from ..core.feature import Feature, FeatureResult
 from ..core.schedule import Schedule
 from ..fileutils import content_fingerprint
 from ..state import StateStore
-from ..userlog import explain_error
+from ..userlog import explain_error, progress
 from ..worker import ehos_rows, quantity_checks
 from ..worker.client import WorkerClient, WorkerError, read_agent_key
 
@@ -146,7 +146,7 @@ class WorkerImport(Feature):
             message=prefix + " | ".join(parts),
             not_configured=all(r.not_configured for r in results.values()),
         )
-        self._describe_for_user(result, results, names, sending)
+        self._describe_for_user(result, results, names, sending, "staging" in self.cfg.base_url.lower())
         if self._acted:
             self._event(
                 "ket_qua_luot",
@@ -161,7 +161,8 @@ class WorkerImport(Feature):
 
     @staticmethod
     def _describe_for_user(
-        result: FeatureResult, results: dict[str, FileResult], names: dict[str, str], sending: bool
+        result: FeatureResult, results: dict[str, FileResult], names: dict[str, str], sending: bool,
+        staging: bool = False,
     ) -> None:
         """Viết kết quả bằng lời dễ hiểu cho nhật ký dược sĩ."""
         failed = [(k, r) for k, r in results.items() if not r.ok and not r.not_configured]
@@ -181,6 +182,8 @@ class WorkerImport(Feature):
             result.summary = "không có file mới"
             return
         result.summary = ("chạy thử, chưa gửi. " if not sending else "") + "; ".join(said)
+        if sending and staging:
+            result.summary += " (gửi lên app web bản thử)"
 
     def _send_problem(self) -> str:
         if not self._spec_verified:
@@ -203,11 +206,16 @@ class WorkerImport(Feature):
                     self._order_store, urlparse(self.cfg.base_url).netloc,
                     minutes=self.cfg.lookup_minutes, days=self.cfg.lookup_days, now=self._now,
                 )
+            if self._new_orders_sent > 0 or self._web_lookup.due():
+                progress(f"Đang xem đơn nào đã có trên {self._web_name()}")
             self._web_lookup.run(client, force=self._new_orders_sent > 0)
         except Exception:  # noqa: BLE001
             log.exception("Tra đơn trên app web bị lỗi")
         finally:
             self._new_orders_sent = 0
+
+    def _web_name(self) -> str:
+        return "app web bản thử" if "staging" in self.cfg.base_url.lower() else "app web"
 
     def _target(self, key: str) -> ExportTarget | None:
         return next((t for t in self.export_cfg.targets if t.key == key), None)
@@ -221,7 +229,7 @@ class WorkerImport(Feature):
         if client is not None and pending:
             done, earlier = self._wait_job(client, target, pending)
             if not done:
-                return FileResult(True, earlier, summary=f"{target.name}: app web vẫn đang xử lý file, lần sau hỏi lại")
+                return FileResult(True, earlier, summary=f"{target.name} đã gửi, app web đang nhận, lượt sau app xem lại kết quả")
             st = self.state.get(target.key)
 
         path = newest_export(self.export_dir, target)
@@ -252,6 +260,7 @@ class WorkerImport(Feature):
 
         self._acted = True
         self._current["file"] = path.name
+        progress(f"Đang đọc file {target.name}")
         read_started = time.monotonic()
         parsed = ehos_rows.parse_export(path, fmt)
         self._note_khoa(parsed.rows)
@@ -279,11 +288,8 @@ class WorkerImport(Feature):
                 last_sent_mtime=max(path.stat().st_mtime, float(st.get("last_sent_mtime") or 0)),
             )
             self._move_sent(path)
-            return FileResult(
-                True,
-                f"{path.name} giống dữ liệu đã gửi, không gửi lại",
-                summary=f"{target.name}: không có dòng mới",
-            )
+            # Không có gì mới: không ghi nhật ký dược sĩ (trước đây ghi "không có dòng mới" mỗi lượt).
+            return FileResult(True, f"{path.name} giống dữ liệu đã gửi, không gửi lại")
         issues = quantity_checks.find_issues(parsed.rows, parsed.duplicate_rows)
         if issues:
             # Chỉ số đếm và số dòng Excel; không ghi mã đơn hay tên bệnh nhân.
@@ -301,7 +307,7 @@ class WorkerImport(Feature):
             return FileResult(
                 True,
                 f"đọc được {len(parsed.rows)} dòng từ {path.name}{_warn(summary)}{note}",
-                summary=f"{target.name}: đọc được {len(parsed.rows)} dòng{note}",
+                summary=f"{target.name} đọc được {len(parsed.rows)} dòng thuốc{note}",
             )
 
         if issues and self.cfg.block_quantity_issues:
@@ -310,10 +316,11 @@ class WorkerImport(Feature):
         if not parsed.rows:
             self.state.update(target.key, last_fingerprint=fingerprint, last_sent_mtime=path.stat().st_mtime)
             self._move_sent(path)
-            return FileResult(True, f"{path.name} không có dòng nào để gửi", summary=f"{target.name}: file không có dòng nào")
+            return FileResult(True, f"{path.name} không có dòng nào để gửi", summary=f"File {target.name} không có đơn nào")
 
         payload = ehos_rows.build_payload(parsed)
         self._event("gui", "info", dong=len(parsed.rows), lo=len(payload.get("lots") or []))
+        progress(f"Đang gửi file {target.name} lên {self._web_name()}")
         resp = client.create_import_job(payload)
         job = resp.get("job") or {}
         duplicate = resp.get("duplicate")
@@ -344,16 +351,15 @@ class WorkerImport(Feature):
             self._event("trung_file", "info", job_id=job_id, ly_do="worker đã import file này rồi")
             self._record(target, pending, status="trung", summary=None, new_ma_don=[])
             self._finish(target, pending)
-            return FileResult(
-                True, f"{path.name} worker đã import file này rồi", summary=f"{target.name}: app web đã có file này rồi"
-            )
+            return FileResult(True, f"{path.name} worker đã import file này rồi")
 
         self.state.update(target.key, pending_job=pending)
         done, msg = self._wait_job(client, target, pending)
         if done and "worker báo lỗi" not in msg:
-            return FileResult(True, msg, summary=f"{target.name}: {self._last_summary}")
+            said = f"{target.name} {self._last_summary}" if self._last_summary else ""
+            return FileResult(True, msg, summary=said)
         if not done:
-            return FileResult(True, msg, summary=f"{target.name}: đã gửi, app web đang xử lý, lần sau hỏi lại")
+            return FileResult(True, msg, summary=f"{target.name} đã gửi, app web đang nhận, lượt sau app xem lại kết quả")
         return FileResult(False, msg, failed_step=f"{target.name} - app web xử lý file")
 
     def _block_file(self, target: ExportTarget, fmt: str, path: Path, fingerprint: str,
@@ -449,7 +455,8 @@ class WorkerImport(Feature):
                     for w in warnings[:20]:
                         log.warning("%s: app web cảnh báo: %s", target.name,
                                     w.get("message") if isinstance(w, dict) else w)
-                    self._last_summary += f"; app web báo {len(warnings)} cảnh báo, xem trang Kỹ thuật"
+                    note = _warnings_plain(codes)
+                    self._last_summary = "; ".join(x for x in (self._last_summary, note) if x)
                 return True, f"{pending['file']}: {_describe(summary)}"
             if status in FAILED_STATUSES:
                 error = job.get("errorText") or status
@@ -472,7 +479,7 @@ class WorkerImport(Feature):
                 return False, f"{pending['file']}: worker đang xử lý ({processed or 0}/{pending['rows']} dòng)"
             self._sleep(self.cfg.poll_interval_seconds)
 
-    _last_summary = "đã gửi xong"
+    _last_summary = ""
 
     def _note_khoa(self, rows: list[dict]) -> None:
         if self._on_khoa is None:
@@ -600,17 +607,38 @@ def _describe(summary) -> str:
 
 
 def _describe_plain(summary, new_orders: int) -> str:
-    """Kết quả gửi bằng lời dễ hiểu: bao nhiêu đơn mới, dòng mới, dòng đã có."""
+    """Kết quả gửi bằng lời dễ hiểu cho dược sĩ, tính theo đơn. Không có gì mới thì trả "" (không ghi nhật ký)."""
     if not isinstance(summary, dict):
-        return "đã gửi xong"
-    parts = [f"{new_orders} đơn mới"] if new_orders else []
-    parts.append(f"{summary.get('created', 0)} dòng mới")
-    if summary.get("updated"):
-        parts.append(f"{summary.get('updated')} dòng cập nhật")
-    parts.append(f"{summary.get('unchanged', 0)} dòng đã có")
-    if summary.get("error"):
-        parts.append(f"{summary.get('error')} dòng lỗi")
-    return "đã gửi xong: " + ", ".join(parts)
+        return f"có {new_orders} đơn mới" if new_orders else ""
+    created = int(summary.get("created") or 0)
+    updated = int(summary.get("updated") or 0)
+    errors = int(summary.get("error") or 0)
+    parts = []
+    if new_orders:
+        parts.append(f"có {new_orders} đơn mới")
+    elif created:
+        parts.append(f"thêm {created} thuốc vào đơn đã có")
+    if updated:
+        parts.append(f"sửa {updated} thuốc")
+    if errors:
+        parts.append(f"{errors} thuốc app web không nhận")
+    return ", ".join(parts)
+
+
+# Mã cảnh báo app web trả về (worker staging 2b272f3) -> lời cho dược sĩ.
+_WARNING_TEXT = {
+    "trungThuocTrongDon": "{n} chỗ một đơn có cùng thuốc khác liều, app web giữ liều đầu",
+    "dongGiongHetTrongFile": "{n} dòng thuốc lặp lại trong file, app web chỉ lấy một",
+    "dsDaSuaTay": "{n} thuốc dược sĩ đã sửa số lượng trên web, app web giữ số đã sửa",
+}
+
+
+def _warnings_plain(codes: dict[str, int]) -> str:
+    parts = [_WARNING_TEXT[c].format(n=n) for c, n in codes.items() if c in _WARNING_TEXT]
+    other = sum(n for c, n in codes.items() if c not in _WARNING_TEXT)
+    if other:
+        parts.append(f"{other} lưu ý khác của app web")
+    return "app web lưu ý: " + ", ".join(parts) if parts else ""
 
 
 def _numbers(data, skip: tuple[str, ...] = ()) -> dict:

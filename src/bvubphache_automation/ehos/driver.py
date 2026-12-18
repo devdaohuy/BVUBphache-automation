@@ -16,6 +16,7 @@ from typing import Any, Callable, Protocol, Sequence
 
 from ..config import EhospitalSection, Step
 from ..fileutils import find_newest_file, wait_for_stable_file
+from ..userlog import progress
 
 log = logging.getLogger(__name__)
 
@@ -206,6 +207,7 @@ class PywinautoEhosDriver:
             if self.should_stop is not None and self.should_stop():
                 raise StoppedError(f"dừng trước bước {i}/{len(steps)} vì người dùng tắt chức năng")
             log.debug("Bước %d/%d: %s", i, len(steps), step.label())
+            progress(f"Bước {i}/{len(steps)}: {step.note}" if step.note else f"Bước {i}/{len(steps)}")
             try:
                 result = self._run_step(i, step, output_path)
             except StepError as exc:
@@ -444,7 +446,7 @@ def press_save(dlg: Any, save_btn: Any, wait: float = 3.0, sleep=time.sleep) -> 
             sleep(0.3)
             end -= 0.3
             if not _dialog_open(dlg):
-                log.debug("Đã bấm Save kiểu %s", name)
+                log.info("Đã bấm Save kiểu %s", name)
                 return name
         log.info("Bấm Save kiểu %s nhưng hộp chưa đóng, thử cách khác", name)
     return "none"
