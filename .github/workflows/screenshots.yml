@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # đẩy ảnh (dữ liệu giả) lên nhánh riêng anh-chup/<tên nhánh> để xem nhanh
 
 jobs:
   screenshots:
@@ -39,3 +39,15 @@ jobs:
           name: anh-chup-giao-dien
           path: shots/
           retention-days: 7
+      - name: Đẩy ảnh lên nhánh anh-chup
+        shell: pwsh
+        run: |
+          $branch = "anh-chup/${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Push-Location out
+          git init -q -b main
+          Copy-Item ..\shots\*.png .
+          git add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "Ảnh chụp giao diện ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$branch"
+          Pop-Location
