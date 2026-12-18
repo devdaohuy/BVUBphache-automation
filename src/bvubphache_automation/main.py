@@ -71,6 +71,43 @@ def _start_order_sync(cfg, paths: AppPaths, store):
         return store, None
 
 
+def _start_auto_print(cfg, paths: AppPaths, settings, store):
+    """Luồng in nhãn tự động (bản 0.8). Chạy riêng, không chung hàng việc với eHospital. Lỗi thì app vẫn chạy."""
+    if store is None:
+        return None, None
+    try:
+        from urllib.parse import urlparse
+
+        from .printing.auto_print import AutoPrinter, AutoPrintLoop
+        from .worker.client import WorkerClient, read_agent_key
+
+        wi = cfg.worker_import
+
+        def client_factory():
+            if wi.mode != "send" or not wi.base_url:
+                return None
+            key_file = Path(wi.agent_key_file)
+            if not key_file.is_absolute():
+                key_file = paths.base_dir / key_file
+            key = read_agent_key(key_file)
+            if not key:
+                return None
+            return WorkerClient(wi.base_url, key, timeout=wi.request_timeout_seconds)
+
+        printer = AutoPrinter(store, settings, cfg.label_printer, client_factory,
+                              worker_host=urlparse(wi.base_url).netloc)
+        loop = AutoPrintLoop(printer, cfg.label_printer.poll_seconds)
+        loop.start()
+        log.info(
+            "In nhãn tự động: %s, xét đơn mỗi %d giây",
+            "đang bật" if printer.printing_on else "đang tắt (chỉ xem trước nhãn)", int(loop.interval),
+        )
+        return printer, loop
+    except Exception:  # noqa: BLE001
+        log.exception("Không chạy được luồng in nhãn tự động")
+        return None, None
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=APP_NAME, description="Tự động hóa phòng pha chế")
     parser.add_argument("--config", type=Path, help="đường dẫn config.toml (mặc định cạnh file .exe)")
@@ -135,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         runner.pause()
     runner.start()
     order_store, order_sync = _start_order_sync(cfg, paths, order_store)
+    auto_printer, print_loop = _start_auto_print(cfg, paths, settings, order_store)
 
     try:
         if args.headless:
@@ -157,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
                 order_store=order_store,
                 order_sync=order_sync,
                 hotkey_export=cfg.app.hotkey_export,
+                auto_printer=auto_printer,
+                print_loop=print_loop,
             )
             if args.ui_smoke_test:
                 window.close_after(5000)
@@ -169,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         runner.stop()
         if order_sync is not None:
             order_sync.stop()
+        if print_loop is not None:
+            print_loop.stop()
         log.info("===== %s đã tắt =====", APP_NAME)
         lock.release()
     return 0

@@ -38,6 +38,7 @@ PAGE_COLORS = {
     "overview": ("#5aa9ff", "#2563eb", "#e8f0fe"),
     "orders": ("#34d6c3", "#0d9488", "#e2f6f3"),
     "drugs": ("#c4a1ff", "#7c3aed", "#f1eafe"),
+    "labels": ("#ff9f7a", "#d9480f", "#ffece4"),
     "log": ("#ffc857", "#c26a00", "#fff3dc"),
     "settings": ("#a9b8cc", "#475569", "#eef1f5"),
     "dev": ("#ff8fc4", "#c0267a", "#fde8f2"),

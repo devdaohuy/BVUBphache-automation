@@ -146,8 +146,16 @@ class WorkerImportSection:
 
 @dataclass(frozen=True)
 class LabelPrinterSection:
-    # Bật in nhãn tự động khi có đơn mới (chưa làm: giai đoạn 4). In thử chạy được dù đang tắt.
+    # Bật in nhãn tự động (bản 0.8): false = app vẫn dựng nhãn để xem trước nhưng không in, không báo web.
+    # In thử chạy được dù đang tắt.
     enabled: bool = False
+    # Chỉ in khi DS đã nhập STT pha chế / đã chọn dịch vụ hay BHYT cho đơn (anh Huy: hai ô này do khoa dược nhập).
+    require_stt: bool = True
+    require_dich_vu: bool = True
+    # Mỗi bao nhiêu giây xét đơn mới để in.
+    poll_seconds: int = 10
+    # Tên máy báo lên web cùng lần in (trống = tên máy tính).
+    agent_name: str = ""
     # Tên máy in đúng như trong Windows (Settings > Printers). Trống = chưa cấu hình.
     printer_name: str = ""
     # Tên khổ giấy trong driver máy in, ví dụ "LabelPhaChe". Trống = dùng khổ mặc định của driver.
@@ -361,6 +369,10 @@ def _parse_label_printer(raw: dict) -> LabelPrinterSection:
         offset_y_mm=_num_in_range(raw, "offset_y_mm", 0, -10, 10, where),
         font_name=font,
         copies=copies,
+        require_stt=_get(raw, "require_stt", d.require_stt, bool, where),
+        require_dich_vu=_get(raw, "require_dich_vu", d.require_dich_vu, bool, where),
+        poll_seconds=int(_num_in_range(raw, "poll_seconds", d.poll_seconds, 3, 600, where)),
+        agent_name=_get(raw, "agent_name", "", str, where).strip()[:40],
     )
 
 

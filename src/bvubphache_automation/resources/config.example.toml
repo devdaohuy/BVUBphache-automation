@@ -147,8 +147,16 @@ da_pha = "DA_PHA"
 # Xem tên máy in và khổ giấy đang có:
 #   BVUBphache-automation.exe --list-printers
 [label_printer]
-# Bật in nhãn tự động khi có đơn mới (chưa làm). In thử chạy được dù đang để false.
+# Bật in nhãn tự động. false = app vẫn dựng nhãn để xem trước trong trang "In nhãn" nhưng không in, không báo web.
+# In thử chạy được dù đang để false.
 enabled = false
+# Chỉ in khi DS đã nhập STT pha chế và chọn dịch vụ / BHYT cho đơn trong trang "In nhãn".
+require_stt = true
+require_dich_vu = true
+# Mỗi bao nhiêu giây xét đơn mới để in (3 - 600).
+poll_seconds = 10
+# Tên máy báo lên web cùng lần in. Trống = tên máy tính.
+agent_name = ""
 # Tên máy in đúng như trong Windows. Máy Q9BH1: "SATO WS408 SZPL".
 printer_name = ""
 # Tên khổ giấy trong driver. Máy Q9BH1: "LabelPhaChe" (77.5 x 100.1 mm). Trống = khổ mặc định của driver.

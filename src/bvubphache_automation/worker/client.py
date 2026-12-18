@@ -27,6 +27,10 @@ ALERTS_PATH = "/integrations/automation/alerts"
 # Tra đơn đã có trên app web (worker staging 2b272f3 trở đi). Chỉ đọc; trả trạng thái, không có dữ liệu bệnh nhân.
 LOOKUP_PATH = "/integrations/automation/orders/lookup"
 LOOKUP_BATCH = 500  # worker nhận tối đa 500 mã mỗi lần
+# Báo đơn đã in nhãn từ app (bản 0.8). Worker staging hiện chỉ báo tin Telegram; khi worker thêm phần ghi lần in
+# (source = "automation_app") thì web hiện đơn đã in. Gửi lại cùng mã đơn + giờ in không sao.
+PRINTED_PATH = "/integrations/automation/printed"
+PRINT_SOURCE = "automation_app"
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +168,13 @@ class WorkerClient:
             if isinstance(gone, list):
                 missing.extend(str(m) for m in gone)
         return found, missing
+
+    def report_printed(self, items: list[dict[str, Any]], agent: str = "") -> dict[str, Any]:
+        """Báo các đơn app vừa in nhãn. items: [{maDon, printedAt (có múi giờ), labelCount, ttPhaChe, dichVu}]."""
+        payload: dict[str, Any] = {"source": PRINT_SOURCE, "items": items}
+        if agent:
+            payload["agent"] = agent
+        return self._call("POST", PRINTED_PATH, payload)
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""

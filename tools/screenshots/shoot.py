@@ -16,6 +16,9 @@ out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 from bvubphache_automation import main as m
 from bvubphache_automation.core.feature import Status
 from bvubphache_automation.ui import main_window as mw
+from bvubphache_automation.ui import labels_page as _lp
+from datetime import datetime as _dt
+_lp.today = lambda: _dt(2026, 12, 18, 9, 0)  # ngày của dữ liệu giả
 import tkinter as _tk
 _probe = _tk.Tk(); SW, SH = _probe.winfo_screenwidth(), _probe.winfo_screenheight(); _probe.destroy()
 W, H = min(1440, SW), min(860, SH - 60)
@@ -48,6 +51,9 @@ def run(self):
             if keys[i] == "orders":
                 kids = tree.get_children(first)
                 tree.selection_set(first)
+            elif keys[i] == "labels":
+                pick = next((k for k in tree.get_children() if getattr(p._plans.get(k), "labels", None)), first)
+                tree.selection_set(pick); tree.see(pick)
             else:
                 tree.selection_set(first)
         r.after(900, lambda: (snap(f"{i+1}-{keys[i]}.png"), visit(i + 1)))
