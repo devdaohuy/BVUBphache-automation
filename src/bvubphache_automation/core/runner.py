@@ -134,17 +134,43 @@ class JobRunner:
         userlog.user_event(userlog.INFO, f"Đã bấm Chạy ngay: {self._features[key].display_name}")
         self._wake.set()
 
-    def set_enabled(self, key: str, enabled: bool) -> None:
+    def has_feature(self, key: str) -> bool:
+        return key in self._features
+
+    def is_enabled(self, key: str) -> bool:
+        return self._features[key].enabled
+
+    def is_running(self, key: str) -> bool:
+        with self._lock:
+            return self._runtime[key].status == Status.RUNNING
+
+    def toggle(self, key: str, source: str = "") -> bool:
+        """Đổi bật/tắt một chức năng. Trả về trạng thái mới (True = bật)."""
+        enabled = not self._features[key].enabled
+        self.set_enabled(key, enabled, source)
+        return enabled
+
+    def set_enabled(self, key: str, enabled: bool, source: str = "") -> None:
+        """Bật/tắt. Tắt khi đang chạy thì chức năng dừng ở bước an toàn gần nhất. source: "phím tắt Ctrl+Alt+E"..."""
         f = self._features[key]
         with self._lock:
             f.enabled = enabled
             rt = self._runtime[key]
-            if rt.status != Status.RUNNING:
+            running = rt.status == Status.RUNNING
+            if running and not enabled:
+                f.stop_event.set()
+            elif enabled:
+                f.stop_event.clear()
+            if not running:
                 rt.status = Status.IDLE if enabled else Status.DISABLED
         if self._state is not None:
             self._state.update(key, enabled=enabled)
-        log.info("%s chức năng: %s", "Bật" if enabled else "Tắt", f.name)
-        userlog.user_event(userlog.INFO, f"Đã {'bật' if enabled else 'tắt'} chức năng: {f.display_name}")
+        how = f" (bằng {source})" if source else ""
+        log.info("%s chức năng: %s%s", "Bật" if enabled else "Tắt", f.display_name, how)
+        text = f"Đã {'bật' if enabled else 'tắt'} chức năng: {f.display_name}{how}"
+        if running and not enabled:
+            text += ". Đang chạy dở nên app dừng sau bước đang làm"
+        userlog.user_event(userlog.INFO, text)
         self._wake.set()
 
     def snapshot(self) -> list[FeatureView]:
@@ -216,6 +242,7 @@ class JobRunner:
             rt = self._runtime[key]
             previous_status = rt.status
             rt.status = Status.RUNNING
+            f.stop_event.clear()
         started = self._now()
         t0 = time.monotonic()
         log.info("Bắt đầu %s%s", f.name, " (chạy ngay)" if manual else "")

@@ -142,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
                 config=cfg,
                 order_store=order_store,
                 order_sync=order_sync,
+                hotkey_export=cfg.app.hotkey_export,
             )
             if args.ui_smoke_test:
                 window.close_after(5000)

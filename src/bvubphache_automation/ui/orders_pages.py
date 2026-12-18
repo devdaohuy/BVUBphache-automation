@@ -15,7 +15,7 @@ from ..orders import view
 from ..orders.store import DrugSummary, OrderSummary
 from . import theme
 from .pages import Page
-from .widgets import Card, CardLabel
+from .widgets import Card, CardLabel, Chip
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -96,35 +96,90 @@ class FilterBar(ttk.Frame):
         return day, khoa_value, self.query.get().strip()
 
 
-def _detail_box(master: tk.Misc, fonts) -> tk.Text:
-    frame = tk.Frame(master, bg=theme.CARD, highlightbackground=theme.BORDER, highlightthickness=1)
-    text = tk.Text(
-        frame, wrap="none", font=fonts.code, state="disabled", bg=theme.CARD, fg=theme.TEXT, relief="flat",
-        padx=12, pady=10, borderwidth=0, height=12,
-    )
-    ys = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
-    xs = ttk.Scrollbar(frame, orient="horizontal", command=text.xview)
-    text.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
-    ys.pack(side="right", fill="y")
-    xs.pack(side="bottom", fill="x")
-    text.pack(side="left", fill="both", expand=True)
-    text.tag_configure("warn", foreground=theme.TONES["warn"][0])
-    text.frame = frame  # type: ignore[attr-defined]
-    return text
+def _text_width(text: str) -> int:
+    return 7 * len(text) + 24
 
 
-def _set_text(widget: tk.Text, content: str) -> None:
-    widget.configure(state="normal")
-    widget.delete("1.0", "end")
-    widget.insert("1.0", content)
-    start = "1.0"
-    while True:
-        pos = widget.search("⚠", start, stopindex="end")
-        if not pos:
-            break
-        widget.tag_add("warn", pos, f"{pos} lineend")
-        start = f"{pos} lineend"
-    widget.configure(state="disabled")
+class DetailPane(tk.Frame):
+    """Khung chi tiết: dải ô thông tin trên một hàng, một dòng ghi chú, rồi bảng (mỗi giá trị một ô, không xuống dòng)."""
+
+    def __init__(self, master: tk.Misc, fonts, tables: int = 1, titles: tuple[str, ...] = ()):
+        super().__init__(master, bg=theme.CARD, highlightbackground=theme.BORDER, highlightthickness=1)
+        self.fonts = fonts
+        self.strip = tk.Frame(self, bg=theme.CARD)
+        self.strip.pack(fill="x", padx=12, pady=(10, 0))
+        self._strip_w = 0
+        self._chips: list[Chip] = []
+        self.strip.bind("<Configure>", self._on_strip_resize)
+        self.note = CardLabel(self, text="", kind="muted")
+        self.note.pack(fill="x", padx=12, pady=(6, 6))
+        row = tk.Frame(self, bg=theme.CARD)
+        row.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        self.tables: list[ttk.Treeview] = []
+        for i in range(tables):
+            box = tk.Frame(row, bg=theme.CARD)
+            box.pack(side="left", fill="both", expand=True, padx=(0 if i == 0 else 12, 0))
+            if i < len(titles):
+                CardLabel(box, text=titles[i], kind="bold").pack(anchor="w", pady=(0, 4))
+            inner = tk.Frame(box, bg=theme.CARD)
+            inner.pack(fill="both", expand=True)
+            tree = ttk.Treeview(inner, show="headings", selectmode="browse", height=4)
+            ys = ttk.Scrollbar(inner, orient="vertical", command=tree.yview)
+            xs = ttk.Scrollbar(inner, orient="horizontal", command=tree.xview)
+            tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+            ys.pack(side="right", fill="y")
+            xs.pack(side="bottom", fill="x")
+            tree.pack(fill="both", expand=True)
+            tree.tag_configure("warn", background=theme.ROW_WARN, foreground=theme.TONES["warn"][0])
+            tree.tag_configure("alt", background=theme.ROW_ALT)
+            self.tables.append(tree)
+
+    def set_strip(self, items: list[tuple[str, str, str]]) -> None:
+        """Các ô xếp theo hàng ngang; hết chỗ thì sang hàng kế (mỗi ô vẫn trên một dòng)."""
+        for w in self.strip.winfo_children():
+            w.destroy()
+        self._chips = [Chip(self.strip, self.fonts, label, value, tone) for label, value, tone in items]
+        self._layout_strip()
+
+    def _on_strip_resize(self, event: tk.Event) -> None:
+        if abs(event.width - self._strip_w) > 20:
+            self._strip_w = event.width
+            self._layout_strip()
+
+    def _layout_strip(self) -> None:
+        chips = self._chips
+        if not chips:
+            return
+        width = max(self.strip.winfo_width(), self.winfo_width() - 24, 400)
+        x = row = 0
+        for chip in chips:
+            w = chip.winfo_reqwidth() + 6
+            if x and x + w > width:
+                row += 1
+                x = 0
+            chip.grid(row=row, column=0, sticky="w", padx=(x, 0), pady=(0 if row == 0 else 4, 0))
+            x += w
+
+    def set_table(self, columns: list[str], rows: list, warn: list[bool] | None = None, index: int = 0,
+                  numeric: tuple[int, ...] = ()) -> None:
+        tree = self.tables[index]
+        tree.delete(*tree.get_children())
+        ids = [f"c{i}" for i in range(len(columns))]
+        tree.configure(columns=ids, displaycolumns=ids)
+        for i, (cid, name) in enumerate(zip(ids, columns)):
+            width = max([_text_width(name)] + [_text_width(str(r[i])) for r in rows[:200]])
+            anchor = "e" if i in numeric else "w"
+            tree.heading(cid, text=name, anchor=anchor)
+            tree.column(cid, width=min(width, 360), minwidth=40, stretch=False, anchor=anchor)
+        for n, r in enumerate(rows):
+            tags = ("warn",) if warn and warn[n] else (("alt",) if n % 2 else ())
+            tree.insert("", "end", values=list(r), tags=tags)
+
+    def show_message(self, text: str) -> None:
+        self.set_strip([])
+        self.note.configure(text=text)
+        for tree in self.tables:
+            tree.delete(*tree.get_children())
 
 
 class _StorePage(Page):
@@ -183,8 +238,10 @@ class _StorePage(Page):
 
 
 class OrdersPage(_StorePage):
+    nav_key = "orders"
+    icon_name = "orders"
     title = "Danh sách đơn pha chế"
-    subtitle = "Các đơn app đã đọc từ file eHospital (Yêu cầu pha, Đã pha). Bấm một đơn hoặc một dòng thuốc để xem đủ các cột."
+    subtitle = "Các đơn app đã đọc từ file eHospital (Yêu cầu pha, Đã pha). Bấm một đơn hoặc dòng thuốc để xem đủ các cột bên dưới."
 
     def __init__(self, master: tk.Misc, app: "MainWindow"):
         super().__init__(master, app)
@@ -202,26 +259,41 @@ class OrdersPage(_StorePage):
                         variable=self.expand, command=self._toggle_expand).pack(side="left", padx=16)
         self.count = CardLabel(row2, text="", kind="body")
         self.count.pack(side="right")
-        self.legend = CardLabel(bar_card.body, text=view.LEGEND, kind="muted", wraplength=1000, justify="left")
-        self.legend.pack(anchor="w", fill="x", pady=(8, 0))
+        legend = tk.Frame(bar_card.body, bg=theme.CARD)
+        legend.pack(anchor="w", fill="x", pady=(8, 0))
+        for icon, meaning, tone in view.LEGEND_ITEMS:
+            fg, bg = theme.TONES[tone]
+            tk.Label(legend, text=icon, font=self.fonts.small, fg=fg, bg=bg, padx=6, pady=1).pack(side="left")
+            if meaning:
+                CardLabel(legend, text=meaning, kind="muted").pack(side="left", padx=(4, 12))
+            else:
+                tk.Frame(legend, bg=theme.CARD, width=12).pack(side="left")
 
         panes = ttk.Panedwindow(self, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(12, 0))
         table = Card(panes, padding=0)
-        cols = ("ten", "ma_bn", "khoa", "ngay", "trang_thai")
+        cols = ("ten", "ma", "trang_thai", "khoa", "ngay", "ma_duoc")
         self.tree = ttk.Treeview(table.body, columns=cols, show="tree headings", selectmode="browse")
         self.tree.heading("#0", text="Mã đơn / nguồn", anchor="w")
-        self.tree.column("#0", width=190, stretch=False, anchor="w")
+        self.tree.column("#0", width=160, stretch=False, anchor="w")
+        # Mỗi giá trị một ô riêng, không gộp chữ, không xuống dòng (bản 0.6).
+        # Hàng đơn (đậm) dùng chữ trước dấu "/", hàng thuốc bên dưới dùng chữ sau dấu "/".
         for col, text, width, stretch in (
-            ("ten", "Tên bệnh nhân  /  thuốc và thông tin", 360, True),
-            ("ma_bn", "Mã BN", 95, False),
-            ("khoa", "Khoa", 180, False),
-            ("ngay", "Ngày y lệnh", 135, False),
-            ("trang_thai", "Trạng thái", 300, False),
+            ("ten", "Bệnh nhân  /  Thuốc", 230, True),
+            ("ma", "Mã BN  /  Số lượng", 125, False),
+            ("trang_thai", "Trạng thái", 200, False),
+            ("khoa", "Khoa  /  Hoạt chất - hàm lượng", 230, True),
+            ("ngay", "Ngày y lệnh  /  Lô · Hạn dùng", 200, False),
+            ("ma_duoc", "Mã dược", 80, False),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=width, stretch=stretch, anchor="w")
-        self.tree.tag_configure("line", foreground=theme.MUTED)
+            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=60)
+        fonts = self.fonts
+        self.tree.tag_configure("order", background=theme.ROW_ORDER, font=fonts.body_bold)
+        self.tree.tag_configure("order_issue", background=theme.ROW_WARN, font=fonts.body_bold,
+                                foreground=theme.TONES["warn"][0])
+        self.tree.tag_configure("line", foreground=theme.TEXT)
+        self.tree.tag_configure("line_alt", background=theme.ROW_ALT)
         self.tree.tag_configure("issue", foreground=theme.TONES["warn"][0])
         ys = ttk.Scrollbar(table.body, orient="vertical", command=self.tree.yview)
         xs = ttk.Scrollbar(table.body, orient="horizontal", command=self.tree.xview)
@@ -232,13 +304,12 @@ class OrdersPage(_StorePage):
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
         panes.add(table, weight=3)
 
-        self.detail = _detail_box(panes, self.fonts)
-        panes.add(self.detail.frame, weight=2)
+        self.detail = DetailPane(panes, self.fonts)
+        panes.add(self.detail, weight=2)
         self._orders: dict[str, OrderSummary] = {}
         self._lines: dict[str, list] = {}
         self._line_by_iid: dict[str, object] = {}
-        self.bind("<Configure>", lambda e: self.legend.configure(wraplength=max(400, e.width - 90)))
-        _set_text(self.detail, "Chọn một đơn để xem đầy đủ thông tin.")
+        self.detail.show_message("Chọn một đơn để xem đầy đủ thông tin: mỗi dòng thuốc một hàng, mỗi cột Excel một cột.")
 
     def _toggle_expand(self) -> None:
         for iid in self.tree.get_children():
@@ -266,17 +337,21 @@ class OrdersPage(_StorePage):
         for o in orders:
             iid = f"o:{o.order_key}"
             self.tree.insert(
-                "", "end", iid=iid, text=o.ma_don or "(không có mã đơn)", open=open_rows,
-                values=(o.ten_bn, o.ma_bn, o.khoa, view.order_time(o), view.order_status(o)),
-                tags=("issue",) if o.issue_lines else (),
+                "", "end", iid=iid, text=f"▸ {o.ma_don or '(không có mã đơn)'}", open=open_rows,
+                values=(o.ten_bn, o.ma_bn, view.order_status(o), o.khoa, view.order_time(o), ""),
+                tags=("order_issue",) if o.issue_lines else ("order",),
             )
-            for line in lines.get(o.order_key, []):
+            for n, line in enumerate(lines.get(o.order_key, [])):
                 liid = f"l:{line.id}"
                 self._line_by_iid[liid] = line
+                c = view.line_cells(line)
+                tags = ["issue"] if line.issues else ["line"]
+                if n % 2:
+                    tags.append("line_alt")
                 self.tree.insert(
                     iid, "end", iid=liid, text=f"   {view.line_source(line)}",
-                    values=(view.line_text(line), "", "", "", view.line_status(line)),
-                    tags=("issue",) if line.issues else ("line",),
+                    values=(c["ten"], c["sl"], view.line_status(line), c["hc"], c["lo"], c["ma_duoc"]),
+                    tags=tags,
                 )
         n_lines = sum(len(v) for v in lines.values())
         stats = store.stats()
@@ -293,7 +368,7 @@ class OrdersPage(_StorePage):
             if not orders:
                 empty = ("Chưa có đơn nào. App đọc file Yêu cầu pha / Đã pha trong thư mục exports mỗi phút."
                          if not stats["lines"] else "Không có đơn nào khớp bộ lọc.")
-                _set_text(self.detail, empty)
+                self.detail.show_message(empty)
 
     def _show_detail(self) -> None:
         sel = self.tree.selection()
@@ -303,18 +378,30 @@ class OrdersPage(_StorePage):
         if iid.startswith("o:"):
             key = iid[2:]
             order = self._orders.get(key)
-            if order is not None:
-                _set_text(self.detail, view.order_detail(order, self._lines.get(key, [])))
+            if order is None:
+                return
+            lines = self._lines.get(key, [])
+            note = view.order_note(order)
         else:
             line = self._line_by_iid.get(iid)
-            if line is not None:
-                _set_text(self.detail, view.line_detail(line))
+            if line is None:
+                return
+            order = self._orders.get(line.order_key)
+            lines = [line]
+            note = view.line_note(line)
+        if order is not None:
+            self.detail.set_strip(view.order_strip(order))
+        self.detail.note.configure(text=note)
+        cols, rows, warn = view.detail_table(lines)
+        self.detail.set_table(cols, rows, warn)
 
 
 # ====================================================================== Thuốc pha chế
 
 
 class DrugsPage(_StorePage):
+    nav_key = "drugs"
+    icon_name = "drugs"
     title = "Thuốc pha chế"
     subtitle = "Các thuốc trong những đơn app đã đọc, gom theo mã dược (mỗi thuốc một dòng, không lặp)."
 
@@ -340,8 +427,8 @@ class DrugsPage(_StorePage):
             ("don", "Số đơn", 70, False, "e"),
             ("yc", "SL yêu cầu", 90, False, "e"),
             ("dp", "SL đã pha", 90, False, "e"),
-            ("lo", "Số lô", 60, False, "e"),
-            ("cuoi", "Ngày gần nhất", 110, False, "w"),
+            ("lo", "Số lô", 70, False, "e"),
+            ("cuoi", "Ngày gần nhất", 120, False, "w"),
         ):
             self.tree.heading(col, text=text, anchor=anchor, command=lambda c=col: self._sort(c))
             self.tree.column(col, width=width, stretch=stretch, anchor=anchor)
@@ -351,12 +438,13 @@ class DrugsPage(_StorePage):
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
         panes.add(table, weight=3)
-        self.detail = _detail_box(panes, self.fonts)
-        panes.add(self.detail.frame, weight=2)
+        self.detail = DetailPane(panes, self.fonts, tables=2, titles=("Số lô (file Đã pha)", "Theo khoa"))
+        panes.add(self.detail, weight=2)
         self._drugs: dict[str, DrugSummary] = {}
         self._sort_col = "ten"
         self._sort_desc = False
-        _set_text(self.detail, "Chọn một thuốc để xem tên trong eHospital, số lô và số đơn theo khoa.")
+        self.tree.tag_configure("alt", background=theme.ROW_ALT)
+        self.detail.show_message("Chọn một thuốc để xem tên trong eHospital, số lô và số đơn theo khoa.")
 
     def _sort(self, col: str) -> None:
         self._sort_desc = (not self._sort_desc) if col == self._sort_col else col in ("don", "yc", "dp", "lo", "cuoi")
@@ -378,13 +466,13 @@ class DrugsPage(_StorePage):
         keep = selected[0] if selected else ""
         self.tree.delete(*self.tree.get_children())
         self._drugs = {d.key: d for d in drugs}
-        for d in drugs:
-            self.tree.insert("", "end", iid=d.key, values=view.drug_row(d))
+        for n, d in enumerate(drugs):
+            self.tree.insert("", "end", iid=d.key, values=view.drug_row(d), tags=("alt",) if n % 2 else ())
         self.count.configure(text=f"{len(drugs)} thuốc (gom theo mã dược)")
         if keep and self.tree.exists(keep):
             self.tree.selection_set(keep)
         elif not drugs:
-            _set_text(self.detail, "Chưa có thuốc nào." if not store.stats()["lines"] else "Không có thuốc nào khớp bộ lọc.")
+            self.detail.show_message("Chưa có thuốc nào." if not store.stats()["lines"] else "Không có thuốc nào khớp bộ lọc.")
 
     def _show_detail(self) -> None:
         sel = self.tree.selection()
@@ -392,4 +480,8 @@ class DrugsPage(_StorePage):
         if d is None:
             return
         day, khoa, _q = self.filters.values()
-        _set_text(self.detail, view.drug_detail(d, self.store.drug_detail(d.key, day, khoa)))
+        extra = self.store.drug_detail(d.key, day, khoa)
+        self.detail.set_strip(view.drug_strip(d))
+        self.detail.note.configure(text=view.drug_names(d))
+        self.detail.set_table(["Số lô", "Hạn dùng", "Số đơn", "Số lượng"], view.lot_rows(extra), numeric=(2, 3))
+        self.detail.set_table(["Khoa", "Số đơn"], view.khoa_rows(extra), index=1, numeric=(1,))

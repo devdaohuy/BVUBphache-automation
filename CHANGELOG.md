@@ -5,6 +5,16 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 ## [Chưa phát hành]
 
 ### Thêm
+- Phím tắt **Ctrl+Alt+E** bật/tắt tự xuất Excel từ eHospital, bấm được cả khi đang ở eHospital (phím tắt toàn
+  máy của Windows). Tắt lúc đang xuất dở thì app dừng sau bước đang làm. Có thông báo góc màn hình, ghi Nhật ký.
+  Đổi phím bằng `hotkey_export` trong mục `[app]`, `""` là tắt phím tắt.
+- Cửa sổ nhỏ thêm dòng cuối hiện phím tắt và trạng thái tự xuất Excel (ĐANG BẬT / ĐANG TẮT), thanh chạy khi app
+  đang thao tác, viền màu theo trạng thái, hiện "Đã BẬT/TẮT tự xuất Excel" 5 giây khi bấm phím.
+- Giao diện mới: thanh bên màu tối, mỗi trang một màu và biểu tượng, thẻ chức năng có màu riêng, ô số liệu có
+  biểu tượng, nhãn trạng thái nhấp nháy khi đang chạy, hiệu ứng chuyển trang, rê chuột và đếm số, thông báo góc
+  màn hình.
+- Danh sách đơn và Thuốc pha chế: mỗi giá trị một cột trên một hàng ngang, không xuống dòng; dòng đơn tô màu,
+  dòng có trường trống tô vàng; chi tiết đơn hiện thành các ô nhỏ và bảng đủ cột của file Excel.
 - Trang **Danh sách đơn pha chế**: các đơn app đã đọc từ file Yêu cầu pha và Đã pha, mỗi đơn một dòng (mã đơn, tên
   bệnh nhân, mã BN, khoa, ngày y lệnh, trạng thái), dòng phụ là từng thuốc và thông tin. Lọc theo ngày y lệnh, khoa,
   ô tìm, "chỉ đơn có trường trống". Bấm một dòng xem đủ mọi cột của file Excel. Biểu tượng có trong file Yêu cầu /

@@ -97,6 +97,19 @@ Cửa sổ này không lấy focus, không hiện trên taskbar và cho chuột 
 của `config.toml`: `"top-right"`, `"bottom-right"`, `"top-left"`, `"bottom-left"` hoặc `"off"`.
 Muốn cửa sổ luôn hiện (kể cả lúc chờ: **ĐANG CHỜ - lần chạy tới HH:MM**, **TẠM DỪNG**) thì đặt
 `status_window_only_running = false`.
+- dòng cuối (từ 0.6.0): phím tắt và trạng thái tự xuất Excel, ví dụ `⌨ Ctrl+Alt+E bật/tắt tự xuất Excel · ĐANG BẬT`.
+
+## Phím tắt bật/tắt tự xuất Excel (từ bản 0.6.0)
+
+Bấm **Ctrl+Alt+E** ở bất kỳ đâu trên máy (kể cả đang đứng trong eHospital) để bật hoặc tắt chức năng
+"Lấy file Excel từ eHospital". App hiện thông báo ở góc màn hình và cửa sổ nhỏ hiện "Đã BẬT/TẮT tự xuất Excel"
+trong 5 giây. Tắt khi app đang xuất dở thì app dừng sau bước đang làm, đưa eHospital về màn hình đầu rồi thôi.
+Trạng thái bật/tắt được giữ khi mở lại app. Ghi vào Nhật ký: "Đã tắt chức năng: ... (bằng phím tắt Ctrl+Alt+E)".
+
+Ctrl+Alt+E được chọn vì Windows (bàn phím US) không dùng tổ hợp này, và ít chương trình dùng phím có cả Ctrl lẫn Alt.
+Nếu thấy trùng phím của chương trình nào trên máy, hoặc muốn đổi phím, sửa `hotkey_export` trong mục `[app]`
+của `config.toml` (phải có Ctrl, Alt hoặc Win; phím chữ, số hoặc F1-F24, ví dụ `"ctrl+shift+f9"`); để `""` là tắt
+phím tắt. Nếu phím đã bị chương trình khác giữ, app ghi cảnh báo vào Nhật ký và phím chỉ chạy khi cửa sổ app đang mở.
 
 ## Màn hình chính (từ bản 0.4.0)
 

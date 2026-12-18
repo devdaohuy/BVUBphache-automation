@@ -13,27 +13,53 @@ from tkinter import ttk
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- màu
-ACCENT = "#005fb8"
-ACCENT_SOFT = "#e5eff9"
-BG = "#fafafa"
+ACCENT = "#0f6cbd"
+ACCENT_SOFT = "#e6f0fa"
+BG = "#f3f5f9"
 CARD = "#ffffff"
-BORDER = "#e3e5e8"
-TEXT = "#1c1c1c"
-MUTED = "#5f6368"
-SIDEBAR_BG = "#f0f2f5"
-SIDEBAR_HOVER = "#e4e7ec"
-SIDEBAR_ACTIVE = "#ffffff"
+BORDER = "#e1e5eb"
+TEXT = "#1b1f24"
+MUTED = "#5f6b7a"
+# Sidebar màu xanh đậm cho nổi khung app, chữ sáng.
+SIDEBAR_BG = "#15233a"
+SIDEBAR_HOVER = "#1e3150"
+SIDEBAR_ACTIVE = "#27406a"
+SIDEBAR_TEXT = "#dfe7f2"
+SIDEBAR_MUTED = "#8b9bb4"
 CODE_BG = "#1f2430"
 CODE_FG = "#d8dee9"
+ROW_ALT = "#f7f9fc"  # nền hàng chẵn trong bảng
+ROW_ORDER = "#eef4fb"  # nền hàng đơn (hàng cha) trong Danh sách đơn
+ROW_WARN = "#fff6db"  # nền hàng có trường trống
+SELECT_BG = "#cfe3f8"
+
+# Màu riêng của từng trang: (màu biểu tượng trên sidebar tối, màu đậm trên nền sáng, nền nhạt)
+PAGE_COLORS = {
+    "overview": ("#5aa9ff", "#2563eb", "#e8f0fe"),
+    "orders": ("#34d6c3", "#0d9488", "#e2f6f3"),
+    "drugs": ("#c4a1ff", "#7c3aed", "#f1eafe"),
+    "log": ("#ffc857", "#c26a00", "#fff3dc"),
+    "settings": ("#a9b8cc", "#475569", "#eef1f5"),
+    "dev": ("#ff8fc4", "#c0267a", "#fde8f2"),
+}
+
+# Màu và biểu tượng của từng chức năng (thẻ ở Tổng quan): (biểu tượng, màu đậm, nền nhạt)
+FEATURE_STYLES = {
+    "ehos_export": ("excel", "#107c41", "#e3f3e9"),
+    "worker_import": ("upload", "#0f6cbd", "#e6f0fa"),
+}
+FEATURE_DEFAULT = ("gear", ACCENT, ACCENT_SOFT)
 
 # (chữ, nền) cho nhãn trạng thái
 TONES = {
-    "ok": ("#0e700e", "#dff6dd"),
-    "running": ("#005fb8", "#e5eff9"),
-    "warn": ("#8a5300", "#fff4ce"),
-    "error": ("#c42b1c", "#fde7e9"),
-    "off": ("#5f6368", "#eceff1"),
+    "ok": ("#0e7a2f", "#dcf5e3"),
+    "running": ("#0f6cbd", "#e1eefb"),
+    "warn": ("#a15c00", "#fff1cc"),
+    "error": ("#c42b1c", "#fde4e4"),
+    "off": ("#5f6b7a", "#eceff3"),
 }
+# Ký hiệu đi kèm từng tông, để phân biệt trạng thái cả khi không nhìn rõ màu.
+TONE_ICONS = {"ok": "✓", "running": "▶", "warn": "!", "error": "✕", "off": "●"}
 
 FONT_CANDIDATES = ("Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "DejaVu Sans")
 MONO_CANDIDATES = ("Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono")
@@ -69,6 +95,15 @@ ICONS = {
     "drugs": ("\ue95e", "✚"),
     "settings": ("\ue713", "⚙"),
     "code": ("\ue943", "‹›"),
+    "excel": ("\ue8a5", "▦"),
+    "upload": ("\ue898", "⇪"),
+    "gear": ("\ue713", "⚙"),
+    "bolt": ("\ue945", "⚡"),
+    "clock": ("\ue823", "◷"),
+    "warning": ("\ue7ba", "⚠"),
+    "print": ("\ue749", "⎙"),
+    "keyboard": ("\ue765", "⌨"),
+    "refresh": ("\ue72c", "⟳"),
 }
 
 
@@ -120,7 +155,7 @@ def _configure_styles(root: tk.Tk, fonts: Fonts) -> None:
     flat_bg = {"bordercolor": BG, "lightcolor": BG, "darkcolor": BG}
     flat_card = {"bordercolor": CARD, "lightcolor": CARD, "darkcolor": CARD}
     for name in ("TLabel", "Muted.TLabel", "Title.TLabel", "Subtitle.TLabel"):
-        style.configure(name, **flat_bg)
+        style.configure(name, background=BG, **flat_bg)
     style.configure("Panel.TFrame", background=CARD)
     style.configure("Panel.TLabel", background=CARD, foreground=TEXT, font=fonts.body, **flat_card)
     style.configure("PanelBold.TLabel", background=CARD, foreground=TEXT, font=fonts.body_bold, **flat_card)
@@ -131,4 +166,6 @@ def _configure_styles(root: tk.Tk, fonts: Fonts) -> None:
     style.configure("Switch.TCheckbutton", background=CARD, font=fonts.body)
     style.configure("Page.Switch.TCheckbutton", background=BG, font=fonts.body)
     style.configure("Treeview", rowheight=30, font=fonts.body)
-    style.configure("Treeview.Heading", font=fonts.body_bold)
+    style.configure("Treeview.Heading", font=fonts.body_bold, foreground=MUTED)
+    style.map("Treeview", background=[("selected", SELECT_BG)], foreground=[("selected", TEXT)])
+    style.configure("Chip.TLabel", background=CARD, font=fonts.small, **flat_card)

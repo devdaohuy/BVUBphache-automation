@@ -84,6 +84,8 @@ class AppSection:
     status_window: str = "top-right"
     # true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong); false = luôn hiện.
     status_window_only_running: bool = True
+    # Phím tắt bật/tắt "Lấy file Excel từ eHospital", bấm được cả khi đang ở eHospital. "" = không dùng.
+    hotkey_export: str = "ctrl+alt+e"
 
 
 STATUS_WINDOW_POSITIONS = ("top-right", "bottom-right", "top-left", "bottom-left", "off")
@@ -235,6 +237,16 @@ def parse_step(raw: Any, where: str) -> Step:
     return Step(action=action, params=params, optional=optional, timeout=timeout, note=note)
 
 
+def _parse_hotkey(value: str) -> str:
+    from .hotkey import HotkeyError, parse_hotkey
+
+    try:
+        parse_hotkey(value)
+    except HotkeyError as exc:
+        raise ConfigError(f"app.hotkey_export: {exc}") from exc
+    return value.strip().lower().replace(" ", "")
+
+
 def _parse_status_window(value: str) -> str:
     value = value.strip().lower()
     if value not in STATUS_WINDOW_POSITIONS:
@@ -356,6 +368,7 @@ def parse_config(data: dict, source_path: Path | None = None) -> Config:
         start_paused=_get(app_raw, "start_paused", False, bool, "app"),
         status_window=_parse_status_window(_get(app_raw, "status_window", "top-right", str, "app")),
         status_window_only_running=_get(app_raw, "status_window_only_running", True, bool, "app"),
+        hotkey_export=_parse_hotkey(_get(app_raw, "hotkey_export", "ctrl+alt+e", str, "app")),
     )
 
     title_re = _get(ehos_raw, "main_window_title_re", "", str, "ehospital")

@@ -14,7 +14,8 @@ from .. import APP_NAME, __version__
 from ..core.runner import FeatureView
 from ..userlog import ERROR, INFO, OK, WARN, user_event
 from . import theme, viewmodel
-from .widgets import Card, CardLabel, Pill, ScrollFrame
+from .status_view import shorten
+from .widgets import Card, CardLabel, CountLabel, IconBadge, Pill, ScrollFrame
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -29,13 +30,19 @@ RECENT_COUNT = 7
 class Page(ttk.Frame):
     title = ""
     subtitle = ""
+    nav_key = "overview"  # màu riêng của trang (theme.PAGE_COLORS)
+    icon_name = "home"
 
     def __init__(self, master: tk.Misc, app: "MainWindow"):
         super().__init__(master, padding=(28, 22, 28, 18))
         self.app = app
         self.fonts = app.fonts
+        _light, self.color, self.soft = theme.PAGE_COLORS.get(self.nav_key, theme.PAGE_COLORS["overview"])
         head = ttk.Frame(self)
         head.pack(fill="x", pady=(0, 16))
+        IconBadge(head, app.fonts, self.icon_name, self.color, self.soft, size=44, bg=theme.BG, font_size=18).pack(
+            side="left", padx=(0, 14), anchor="n"
+        )
         left = ttk.Frame(head)
         left.pack(side="left", fill="x", expand=True)
         ttk.Label(left, text=self.title, style="Title.TLabel").pack(anchor="w")
@@ -52,13 +59,18 @@ class Page(ttk.Frame):
 
 
 class FeatureCard(Card):
+    """Thẻ một chức năng: biểu tượng màu riêng, trạng thái, nút; thời gian và kết quả mỗi thứ một hàng ngang."""
+
     def __init__(self, master: tk.Misc, app: "MainWindow", view: FeatureView):
-        super().__init__(master, padding=16)
+        icon_name, color, soft = theme.FEATURE_STYLES.get(view.key, theme.FEATURE_DEFAULT)
+        super().__init__(master, padding=14, accent=color)
         self.app = app
         self.key = view.key
+        self.color = color
         b = self.body
         top = ttk.Frame(b, style="Panel.TFrame")
         top.pack(fill="x")
+        IconBadge(top, app.fonts, icon_name, color, soft, size=38, font_size=15).pack(side="left", padx=(0, 12))
         self.name = CardLabel(top, text=view.title, kind="title")
         self.name.pack(side="left")
         self.pill = Pill(top, app.fonts)
@@ -67,41 +79,76 @@ class FeatureCard(Card):
         ttk.Checkbutton(
             top, text="Bật", style="Switch.TCheckbutton", variable=self.enabled, command=self._toggle
         ).pack(side="right")
-        ttk.Button(top, text="Chạy ngay", command=lambda: app.runner.run_now(self.key)).pack(side="right", padx=10)
-        self.timing = CardLabel(b, text="", kind="muted")
-        self.timing.pack(anchor="w", pady=(8, 2))
-        self.summary = CardLabel(b, text="", kind="body", wraplength=760, justify="left")
-        self.summary.pack(anchor="w", fill="x")
+        ttk.Button(top, text="▶  Chạy ngay", command=lambda: app.runner.run_now(self.key)).pack(side="right", padx=10)
+        self.hotkey = None
+        if view.key == "ehos_export" and app.hotkey_label:
+            self.hotkey = tk.Label(top, text=f"⌨ {app.hotkey_label}", font=app.fonts.small, bg="#eef1f5",
+                                   fg=theme.TEXT, padx=8, pady=2)
+            self.hotkey.pack(side="right", padx=(0, 6))
+
+        row = ttk.Frame(b, style="Panel.TFrame")
+        row.pack(fill="x", pady=(10, 0))
+        self.t_last = CardLabel(row, text="", kind="muted")
+        self.t_last.pack(side="left")
+        self.t_next = CardLabel(row, text="", kind="muted")
+        self.t_next.pack(side="left", padx=(18, 0))
+        self.t_sched = CardLabel(row, text="", kind="muted")
+        self.t_sched.pack(side="left", padx=(18, 0))
+        line = ttk.Frame(b, style="Panel.TFrame")
+        line.pack(fill="x", pady=(6, 0))
+        CardLabel(line, text="Kết quả", kind="muted", width=8).pack(side="left")
+        self.summary = CardLabel(line, text="", kind="body")
+        self.summary.pack(side="left", fill="x", expand=True)
+        self._chars = 110
 
     def _toggle(self) -> None:
-        self.app.runner.set_enabled(self.key, self.enabled.get())
+        self.app.runner.set_enabled(self.key, self.enabled.get(), "nút Bật trên màn hình")
 
     def update_view(self, v: FeatureView, now: datetime) -> None:
         self.pill.set(viewmodel.status_text(v), viewmodel.status_tone(v.status))
-        self.timing.configure(text=viewmodel.feature_timing(v, now))
-        self.summary.configure(text=v.last_summary or "Chưa chạy lần nào.")
+        last, nxt, sched = viewmodel.timing_parts(v, now)
+        self.t_last.configure(text=f"◷  Lần gần nhất  {last}")
+        self.t_next.configure(text=f"⏭  Lần tới  {nxt}")
+        self.t_sched.configure(text=f"▦  Lịch  {sched}")
+        # Một hàng, không xuống dòng: dài quá thì cắt, xem đủ ở trang Nhật ký.
+        self.summary.configure(text=shorten(v.last_summary or "Chưa chạy lần nào.", self._chars))
         if self.enabled.get() != v.enabled:
             self.enabled.set(v.enabled)
 
     def set_wrap(self, width: int) -> None:
-        self.summary.configure(wraplength=max(300, width - 60))
+        self._chars = max(40, (width - 140) // 7)
 
 
 class StatTile(Card):
-    def __init__(self, master: tk.Misc, label: str):
-        super().__init__(master, padding=14)
-        CardLabel(self.body, text=label, kind="muted").pack(anchor="w")
-        self.value = CardLabel(self.body, text="—", kind="stat")
-        self.value.pack(anchor="w", pady=(4, 0))
-        self.note = CardLabel(self.body, text="", kind="muted")
-        self.note.pack(anchor="w")
+    """Ô số liệu: biểu tượng màu bên trái; nhãn ở trên, giá trị và ghi chú cùng một hàng."""
 
-    def set(self, value: str, note: str = "", color: str = theme.TEXT) -> None:
-        self.value.configure(text=value, foreground=color)
+    def __init__(self, master: tk.Misc, label: str, icon_name: str = "bolt", color: str = theme.ACCENT,
+                 soft: str = theme.ACCENT_SOFT):
+        super().__init__(master, padding=14)
+        fonts = theme.CURRENT_FONTS
+        self.badge = IconBadge(self.body, fonts, icon_name, color, soft, size=42, font_size=16)
+        self.badge.pack(side="left", padx=(0, 12))
+        box = ttk.Frame(self.body, style="Panel.TFrame")
+        box.pack(side="left", fill="x", expand=True)
+        CardLabel(box, text=label, kind="muted").pack(anchor="w")
+        row = ttk.Frame(box, style="Panel.TFrame")
+        row.pack(anchor="w", fill="x")
+        self.value = CountLabel(row, text="—", kind="stat")
+        self.value.pack(side="left")
+        self.note = CardLabel(row, text="", kind="muted")
+        self.note.pack(side="left", padx=(8, 0), pady=(6, 0))
+
+    def set(self, value: str, note: str = "", color: str = theme.TEXT, tone: str | None = None) -> None:
+        self.value.set_value(value, fg=color)
         self.note.configure(text=note)
+        if tone:
+            fg, bg = theme.TONES[tone]
+            self.badge.set_colors(fg, bg)
 
 
 class OverviewPage(Page):
+    nav_key = "overview"
+    icon_name = "home"
     title = "Tổng quan"
     subtitle = "Máy treo phòng pha chế tự lấy file eHospital, gửi đơn lên app web và (sắp tới) tự in nhãn."
 
@@ -111,13 +158,18 @@ class OverviewPage(Page):
         self.btn_toggle = ttk.Button(self.head_right, text="Tạm dừng", command=self._toggle_run, width=16)
         self.btn_toggle.pack(side="right")
         self._paused_shown: bool | None = None
+        if app.hotkey_label:
+            tk.Label(
+                self.head_right, text=f"⌨  {app.hotkey_label}  bật/tắt tự xuất Excel", font=app.fonts.small,
+                bg="#e9edf3", fg=theme.TEXT, padx=10, pady=4,
+            ).pack(side="right", padx=12)
 
         tiles = ttk.Frame(self)
         tiles.pack(fill="x")
-        self.t_state = StatTile(tiles, "Trạng thái")
-        self.t_next = StatTile(tiles, "Lần chạy tới")
-        self.t_errors = StatTile(tiles, "Lỗi hôm nay")
-        self.t_print = StatTile(tiles, "In nhãn tự động")
+        self.t_state = StatTile(tiles, "Trạng thái", "bolt")
+        self.t_next = StatTile(tiles, "Lần chạy tới", "clock", "#7c3aed", "#f1eafe")
+        self.t_errors = StatTile(tiles, "Lỗi hôm nay", "warning", *theme.TONES["error"])
+        self.t_print = StatTile(tiles, "In nhãn tự động", "print", "#0d9488", "#e2f6f3")
         for i, t in enumerate((self.t_state, self.t_next, self.t_errors, self.t_print)):
             t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 12, 0))
             tiles.columnconfigure(i, weight=1, uniform="tile")
@@ -131,14 +183,14 @@ class OverviewPage(Page):
         recent_head.pack(fill="x", pady=(22, 8))
         ttk.Label(recent_head, text="Việc gần đây", style="Subtitle.TLabel").pack(side="left")
         ttk.Button(recent_head, text="Xem nhật ký", command=lambda: app.show("log")).pack(side="right")
-        self.recent = Card(self, padding=12)
+        self.recent = Card(self, padding=12, accent="#c26a00")
         self.recent.pack(fill="both", expand=True)
         self.recent_rows: list[tuple[tk.Label, CardLabel, CardLabel]] = []
         for _ in range(RECENT_COUNT):
             row = ttk.Frame(self.recent.body, style="Panel.TFrame")
             row.pack(fill="x", pady=2)
-            dot = tk.Label(row, text="", width=2, font=app.fonts.body_bold, bg=theme.CARD)
-            dot.pack(side="left")
+            dot = tk.Label(row, text="", width=3, font=app.fonts.body_bold, bg=theme.CARD)
+            dot.pack(side="left", padx=(0, 6))
             when = CardLabel(row, text="", kind="muted", width=9)
             when.pack(side="left")
             text = CardLabel(row, text="", kind="body")
@@ -163,7 +215,7 @@ class OverviewPage(Page):
         views = app.views
         paused = app.runner.paused
         text, note, tone = viewmodel.state_tile(views, paused)
-        self.t_state.set(text, note, theme.TONES[tone][0])
+        self.t_state.set(text, note, theme.TONES[tone][0], tone=tone)
         self.t_next.set(viewmodel.next_run_text(views, paused, now))
         entries = app.user_entries
         errors = viewmodel.count_today(entries, (ERROR,))
@@ -172,7 +224,7 @@ class OverviewPage(Page):
         if app.settings is not None:
             items = app.settings.khoa_list()
             on = sum(1 for k in items if k.auto_print)
-            note = "đang bật" if app.printer_enabled else "đang tắt trong cấu hình"
+            note = "máy in bật" if app.printer_enabled else "máy in tắt"
             self.t_print.set(f"{on}/{len(items)} khoa", note)
         if paused != self._paused_shown:
             self._paused_shown = paused
@@ -194,11 +246,12 @@ class OverviewPage(Page):
             if i < len(recent):
                 e = recent[i]
                 tone = viewmodel.KIND_TONES.get(e.event.kind, "off")
-                dot.configure(text=viewmodel.KIND_ICONS.get(e.event.kind, "•"), fg=theme.TONES[tone][0])
+                fg, bg = theme.TONES[tone]
+                dot.configure(text=viewmodel.KIND_ICONS.get(e.event.kind, "i"), fg=fg, bg=bg)
                 when.configure(text=f"{e.time:%H:%M}")
                 label.configure(text=e.event.title)
             else:
-                dot.configure(text="")
+                dot.configure(text="", bg=theme.CARD)
                 when.configure(text="")
                 label.configure(text="Chưa có việc nào." if i == 0 and not recent else "")
 
@@ -207,6 +260,8 @@ class OverviewPage(Page):
 
 
 class UserLogPage(Page):
+    nav_key = "log"
+    icon_name = "log"
     title = "Nhật ký"
     subtitle = "App đã làm gì, lỗi ở bước nào và cách xử lý. Lời kỹ thuật cho người phát triển ở trang Kỹ thuật."
 
@@ -223,11 +278,13 @@ class UserLogPage(Page):
         table.pack(fill="both", expand=True)
         cols = ("time", "kind", "text")
         self.tree = ttk.Treeview(table.body, columns=cols, show="headings", selectmode="browse")
-        for col, text, width, stretch in (("time", "Giờ", 90, False), ("kind", "Loại", 100, False), ("text", "Nội dung", 600, True)):
+        for col, text, width, stretch in (("time", "Giờ", 90, False), ("kind", "Loại", 120, False), ("text", "Nội dung", 600, True)):
             self.tree.heading(col, text=text, anchor="w")
             self.tree.column(col, width=width, anchor="w", stretch=stretch)
         for kind, tone in viewmodel.KIND_TONES.items():
             self.tree.tag_configure(kind, foreground=theme.TONES[tone][0])
+        self.tree.tag_configure("error_row", background=theme.TONES["error"][1])
+        self.tree.tag_configure("warn_row", background=theme.ROW_WARN)
         scroll = ttk.Scrollbar(table.body, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -262,7 +319,14 @@ class UserLogPage(Page):
             if self.only_problems.get() and e.event.kind not in (ERROR, WARN):
                 continue
             iid = str(e.seq)
-            self.tree.insert("", 0, iid=iid, values=viewmodel.log_row(e, now), tags=(e.event.kind,))
+            when, kind, text = viewmodel.log_row(e, now)
+            icon = viewmodel.KIND_ICONS.get(e.event.kind, "i")
+            tags = [e.event.kind]
+            if e.event.kind == ERROR:
+                tags.append("error_row")
+            elif e.event.kind == WARN:
+                tags.append("warn_row")
+            self.tree.insert("", 0, iid=iid, values=(when, f"{icon}  {kind}", " ".join(text.split())), tags=tags)
             self._entries[iid] = e
         children = self.tree.get_children()
         for iid in children[MAX_USER_ROWS:]:
@@ -280,6 +344,8 @@ class UserLogPage(Page):
 
 
 class SettingsPage(Page):
+    nav_key = "settings"
+    icon_name = "settings"
     title = "Cài đặt"
     subtitle = "Lưu ngay khi bấm, mở lại app hay cài bản mới vẫn giữ (file data\\settings.json)."
 
@@ -476,6 +542,8 @@ class SettingsPage(Page):
 
 
 class DevLogPage(Page):
+    nav_key = "dev"
+    icon_name = "code"
     title = "Kỹ thuật"
     subtitle = "Log chi tiết cho người phát triển (file logs\\app-<ngày>.log). DS xem trang Nhật ký."
 

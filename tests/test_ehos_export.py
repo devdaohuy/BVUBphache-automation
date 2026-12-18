@@ -101,3 +101,43 @@ def test_not_configured(tmp_path):
     assert res.not_configured and not res.ok
     feat2, _ = make(tmp_path, [target("yeu_cau", "YeuCau")], ["notcfg"])
     assert feat2.run().not_configured
+
+
+class StoppingDriver(FakeDriver):
+    """Người dùng tắt chức năng trong lúc đang xuất file đầu tiên."""
+
+    def __init__(self, plan, feat_ref):
+        super().__init__(plan)
+        self.feat_ref = feat_ref
+
+    def run_steps(self, steps, output_path):
+        out = super().run_steps(steps, output_path)
+        self.feat_ref[0].stop_event.set()
+        return out
+
+
+def test_stop_between_targets(tmp_path):
+    ref = []
+    driver = StoppingDriver(["b", "c"], ref)
+    feat = AutoExportExcelEhos(
+        cfg([target("yeu_cau", "YeuCau"), target("da_pha", "DaPha")]), tmp_path, lambda: driver,
+        now=Clock(), sleep=lambda s: None,
+    )
+    ref.append(feat)
+    res = feat.run()
+    assert res.ok and "Dừng giữa chừng" in res.message and "dừng" in res.summary
+    assert [p.name.split("_")[0] for p in tmp_path.glob("*.xlsx")] == ["YeuCau"]
+    assert driver.should_stop() is True  # driver thật kiểm tra hàm này trước mỗi bước
+
+
+def test_driver_stops_before_next_step(tmp_path):
+    from bvubphache_automation.config import parse_config as pc
+    from bvubphache_automation.ehos.driver import PywinautoEhosDriver, StoppedError
+    import pytest
+
+    drv = PywinautoEhosDriver(pc({}).ehospital)
+    drv.connect = lambda: None
+    drv.should_stop = lambda: True
+    steps = cfg([target("yeu_cau", "YeuCau")]).targets[0].steps
+    with pytest.raises(StoppedError):
+        drv.run_steps(steps, tmp_path / "x.xlsx")

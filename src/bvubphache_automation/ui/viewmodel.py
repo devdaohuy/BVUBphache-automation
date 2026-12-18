@@ -8,7 +8,7 @@ from typing import Iterable, Sequence
 from ..core.feature import Status
 from ..core.runner import FeatureView
 from ..settings import KhoaSetting, khoa_key
-from ..userlog import ERROR, OK, WARN, UserLogEntry
+from ..userlog import ERROR, INFO, OK, WARN, UserLogEntry
 
 STATUS_TONES = {
     Status.OK: "ok",
@@ -21,7 +21,7 @@ STATUS_TONES = {
 }
 
 KIND_TONES = {OK: "ok", ERROR: "error", WARN: "warn"}
-KIND_ICONS = {OK: "✓", ERROR: "✕", WARN: "!"}
+KIND_ICONS = {OK: "✓", ERROR: "✕", WARN: "!", INFO: "i"}
 
 
 def fmt_dt(dt: datetime | None, now: datetime | None = None) -> str:
@@ -54,6 +54,12 @@ def feature_timing(view: FeatureView, now: datetime | None = None) -> str:
     return "   ·   ".join(parts)
 
 
+def timing_parts(view: FeatureView, now: datetime | None = None) -> tuple[str, str, str]:
+    """(lần gần nhất, lần tới, lịch) để đặt trên một hàng ngang."""
+    nxt = fmt_dt(view.next_run, now) if view.enabled else "đang tắt"
+    return fmt_dt(view.last_run, now), nxt, view.schedule_text
+
+
 def overall_state(views: Sequence[FeatureView], paused: bool) -> tuple[str, str]:
     """(chữ, tông màu) cho trạng thái chung của app."""
     if any(v.status == Status.RUNNING for v in views):
@@ -70,7 +76,7 @@ def overall_state(views: Sequence[FeatureView], paused: bool) -> tuple[str, str]
 def state_tile(views: Sequence[FeatureView], paused: bool) -> tuple[str, str, str]:
     """(chữ ngắn, dòng phụ, tông màu) cho ô Trạng thái ở trang Tổng quan."""
     if any(v.status == Status.RUNNING for v in views):
-        return "Đang chạy", "app đang thao tác eHospital", "running"
+        return "Đang chạy", "đang thao tác", "running"
     if paused:
         return "Tạm dừng", "không tự chạy theo lịch", "warn"
     if any(v.enabled and v.status in (Status.ERROR, Status.ALERT) for v in views):

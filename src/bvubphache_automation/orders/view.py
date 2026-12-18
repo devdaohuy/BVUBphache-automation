@@ -25,6 +25,17 @@ LEGEND = (
     f"{ICON_WEB_NEW}: app web tạo đơn mới từ lần gửi của app    {ICON_ISSUE}: có trường trống    "
     f"{ICON_PRINTED}: đã in nhãn (chưa có, app chưa in nhãn theo đơn)"
 )
+# Chú thích ngắn, xếp trên một hàng: (ký hiệu, nghĩa, tông màu)
+LEGEND_ITEMS = (
+    (ICON_YC, "Yêu cầu pha", "running"),
+    (ICON_DP, "Đã pha", "ok"),
+    (ICON_SENT, "đã gửi app web", "ok"),
+    (ICON_SENT_TEST, "gửi bản thử", "warn"),
+    (ICON_NOT_SENT, "", "off"),
+    (ICON_WEB_NEW, "web tạo đơn mới", "running"),
+    (ICON_ISSUE, "có trường trống", "warn"),
+    (ICON_PRINTED, "đã in nhãn (chưa có)", "off"),
+)
 PRINT_NOT_AVAILABLE = "Chưa có: app chưa in nhãn theo đơn (in tự động là giai đoạn 4). Nhãn hiện vẫn in trên app web."
 
 ALL_DAYS = "Tất cả ngày"
@@ -220,3 +231,121 @@ def drug_detail(d: DrugSummary, extra: dict) -> str:
         for name, orders in khoa:
             out.append(f"   {name or '(không có khoa)'}: {orders} đơn")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- bố cục một hàng ngang (bản 0.6)
+# Mỗi giá trị nằm ở cột riêng, không gộp chữ và không xuống dòng.
+
+EMPTY = "(trống)"
+
+
+def line_cells(line: LineRecord) -> dict[str, str]:
+    """Các cột của dòng thuốc trong bảng Danh sách đơn."""
+    lot = line.so_lo
+    if line.han_dung:
+        lot = f"{lot} · HD {day_text(line.han_dung)}" if lot else f"HD {day_text(line.han_dung)}"
+    return {
+        "ten": line.ten_thuoc or line.ten_thuoc_goc or "(không có tên thuốc)",
+        "sl": " ".join(p for p in (num(line.lieu_dung), line.don_vi) if p),
+        "hc": line.hoat_chat_goc,
+        "ma_duoc": line.ma_thuoc,
+        "lo": lot,
+    }
+
+
+def order_strip(o: OrderSummary) -> list[tuple[str, str, str]]:
+    """Dải thông tin đơn ở khung chi tiết: (nhãn, giá trị, tông màu)."""
+    files = " + ".join(x for x in ("Yêu cầu pha" if o.yc_lines else "", "Đã pha" if o.dp_lines else "") if x)
+    if o.sent_lines == 0:
+        sent, sent_tone = f"chưa gửi (0/{o.lines})", "off"
+    else:
+        sent = f"{o.sent_lines}/{o.lines} dòng"
+        if o.sent_worker:
+            sent += " · bản thử" if "staging" in o.sent_worker.lower() else ""
+        sent_tone = "ok" if o.sent_lines == o.lines else "warn"
+    items = [
+        ("Mã đơn", o.ma_don or EMPTY, "running"),
+        ("Bệnh nhân", o.ten_bn or EMPTY, "off"),
+        ("Mã BN", o.ma_bn or EMPTY, "off"),
+        ("Khoa", o.khoa or EMPTY, "off"),
+        ("Ngày y lệnh", order_time(o) or EMPTY, "off"),
+        ("File", files or EMPTY, "running"),
+        ("Gửi app web", sent, sent_tone),
+        ("In nhãn", f"{o.printed_lines} dòng" if o.printed_lines else "chưa có", "ok" if o.printed_lines else "off"),
+    ]
+    if o.issue_lines:
+        items.append(("Trường trống", f"{o.issue_lines} dòng", "warn"))
+    return items
+
+
+def order_note(o: OrderSummary) -> str:
+    text = f"App thấy đơn lần đầu {stamp_text(o.first_seen)}, lần cuối {stamp_text(o.last_seen)}."
+    if o.web_created:
+        text += " App web tạo đơn này mới từ lần gửi của app."
+    return text
+
+
+def line_note(line: LineRecord) -> str:
+    return (
+        f"{_sent_sentence(line.sent_at, line.sent_worker, line.sent_job_id)}  File gần nhất: {line.file_name or '(không rõ)'}, "
+        f"thấy trong {line.seen_count} file, lần đầu {stamp_text(line.first_seen)}."
+    )
+
+
+def _sent_cell(line: LineRecord) -> str:
+    if not line.sent_at:
+        return ICON_NOT_SENT
+    return f"{sent_icon(line.sent_worker)} {stamp_text(line.sent_at)}"
+
+
+def detail_table(lines: list[LineRecord]) -> tuple[list[str], list[list[str]], list[bool]]:
+    """Bảng chi tiết: mỗi dòng thuốc một hàng, mỗi cột Excel một cột (giữ thứ tự cột trong file).
+
+    Trả về (tên cột, các hàng, hàng nào có trường trống).
+    """
+    headers: list[str] = []
+    for line in lines:
+        for h, _v in line.raw:
+            if h not in headers:
+                headers.append(h)
+    columns = ["#", "Nguồn", "Gửi app web", *headers, "Trường trống / lỗi"]
+    rows, flags = [], []
+    for i, line in enumerate(lines, 1):
+        values = dict(line.raw)
+        cells = [str(i), line_source(line), _sent_cell(line)]
+        for h in headers:
+            v = values.get(h)
+            cells.append("—" if v is None else (v if v != "" else EMPTY))
+        cells.append("; ".join(line.issues))
+        rows.append([" ".join(c.split()) for c in cells])
+        flags.append(bool(line.issues))
+    return columns, rows, flags
+
+
+def drug_strip(d: DrugSummary) -> list[tuple[str, str, str]]:
+    period = day_text(d.first_day) if d.first_day == d.last_day else f"{day_text(d.first_day)} → {day_text(d.last_day)}"
+    return [
+        ("Mã dược", d.ma_thuoc or EMPTY, "running"),
+        ("Thuốc", d.ten_thuoc or EMPTY, "off"),
+        ("Hoạt chất - hàm lượng", d.hoat_chat or EMPTY, "off"),
+        ("Đơn vị", d.don_vi or EMPTY, "off"),
+        ("Số đơn", f"{d.orders} đơn · {d.lines} dòng", "running"),
+        ("SL yêu cầu", num(d.yc_total) or "0", "off"),
+        ("SL đã pha", num(d.dp_total) or "0", "ok" if d.dp_total else "off"),
+        ("Thời gian", period, "off"),
+    ]
+
+
+def drug_names(d: DrugSummary) -> str:
+    return "Tên trong eHospital: " + ("; ".join(d.names) if d.names else EMPTY)
+
+
+def lot_rows(extra: dict) -> list[tuple[str, str, str, str]]:
+    return [
+        (so_lo or EMPTY, day_text(han_dung) if han_dung else EMPTY, str(orders), num(sl))
+        for so_lo, han_dung, orders, sl in (extra.get("lots") or [])
+    ]
+
+
+def khoa_rows(extra: dict) -> list[tuple[str, str]]:
+    return [(name or "(không có khoa)", str(orders)) for name, orders in (extra.get("khoa") or [])]

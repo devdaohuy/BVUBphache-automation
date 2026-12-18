@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
@@ -44,6 +45,12 @@ class Feature(ABC):
         self.schedule = schedule
         self.enabled = enabled
         self.alert_after = alert_after
+        # Người dùng tắt chức năng khi nó đang chạy: chức năng tự dừng ở chỗ an toàn gần nhất.
+        self.stop_event = threading.Event()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self.stop_event.is_set()
 
     @property
     def display_name(self) -> str:

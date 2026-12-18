@@ -16,7 +16,7 @@ from typing import Callable
 from ..config import EhosExportSection, ExportTarget
 from ..core.feature import Feature, FeatureResult
 from ..core.schedule import Schedule
-from ..ehos.driver import EhosDriver, NotConfiguredError, StepError
+from ..ehos.driver import EhosDriver, NotConfiguredError, StepError, StoppedError
 from ..userlog import explain_error
 from ..fileutils import (
     cleanup_old_files,
@@ -38,6 +38,7 @@ class TargetResult:
     path: Path | None = None
     unchanged: bool = False
     failed_step: str = ""  # bước lỗi, viết cho dược sĩ đọc
+    stopped: bool = False  # người dùng tắt chức năng giữa chừng
 
 
 class AutoExportExcelEhos(Feature):
@@ -67,7 +68,23 @@ class AutoExportExcelEhos(Feature):
             return FeatureResult(False, "chưa khai báo màn hình cần xuất", not_configured=True)
         self.export_dir.mkdir(parents=True, exist_ok=True)
         driver = self._driver_factory()
-        results = {t.key: self._export_target(driver, t) for t in self.cfg.targets}
+        try:
+            driver.should_stop = lambda: self.stop_requested  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - driver không nhận thuộc tính: vẫn dừng được giữa các lần xuất
+            pass
+        results: dict[str, TargetResult] = {}
+        for t in self.cfg.targets:
+            if self.stop_requested:
+                results[t.key] = TargetResult(False, "chưa xuất vì người dùng tắt chức năng", stopped=True)
+                continue
+            results[t.key] = self._export_target(driver, t)
+        if any(r.stopped for r in results.values()):
+            done = [f"{t.name}: {results[t.key].message}" for t in self.cfg.targets if not results[t.key].stopped]
+            msg = "Dừng giữa chừng vì người dùng tắt chức năng" + (" | " + " | ".join(done) if done else "")
+            return FeatureResult(
+                True, msg, summary="đã dừng giữa chừng vì có người tắt tự xuất Excel",
+                details={k: str(r.path) if r.path else None for k, r in results.items()},
+            )
 
         removed = cleanup_old_files(
             self.export_dir,
@@ -123,12 +140,18 @@ class AutoExportExcelEhos(Feature):
         last_error = ""
         failed_step = ""
         for attempt in range(1, attempts + 1):
+            if self.stop_requested:
+                return TargetResult(False, "dừng vì người dùng tắt chức năng", stopped=True)
             output = make_export_path(self.export_dir, target.file_prefix, target.file_ext, self._now())
             log.debug("Đang xuất %s (lần %d/%d)", target.name, attempt, attempts)
             try:
                 produced = driver.run_steps(target.steps, output) or output
             except NotConfiguredError as exc:
                 return TargetResult(False, str(exc), not_configured=True)
+            except StoppedError as exc:
+                log.info("%s: %s", target.name, exc)
+                self._recover(driver)  # dọn hộp thoại đang mở dở
+                return TargetResult(False, str(exc), stopped=True)
             except Exception as exc:  # noqa: BLE001 - mọi lỗi bấm đều thử lại
                 last_error = str(exc)
                 if isinstance(exc, StepError):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import socket
 import subprocess
 import sys
@@ -24,11 +25,14 @@ from ..userlog import UserLogEntry, UserLogHandler
 from . import theme, viewmodel
 from .orders_pages import DrugsPage, OrdersPage
 from .pages import DevLogPage, OverviewPage, Page, SettingsPage, UserLogPage
-from .widgets import Pill, SidebarItem
+from .status_view import toggle_message
+from .widgets import Pill, SidebarItem, Toast, animate
 
 log = logging.getLogger(__name__)
 
 REFRESH_MS = 1000
+HOTKEY_POLL_MS = 100
+EXPORT_KEY = "ehos_export"  # chức năng phím tắt bật/tắt
 USER_ENTRIES_KEEP = 1000
 
 NAV = (
@@ -68,6 +72,7 @@ class MainWindow:
         config: Config | None = None,
         order_store=None,
         order_sync=None,
+        hotkey_export: str = "",
     ):
         self.runner = runner
         self.memory_log = memory_log
@@ -85,17 +90,27 @@ class MainWindow:
         self._status_window_pos = status_window
         self._status_window_only_running = status_window_only_running
         self.status_window = None
+        # Phím tắt bật/tắt tự xuất Excel
+        self.hotkey = None  # hotkey.Hotkey
+        self.hotkey_label = ""
+        self.hotkey_error = ""
+        self._global_hotkey = None
+        self._hotkey_queue: queue.Queue[str] = queue.Queue()
+        self._parse_hotkey(hotkey_export)
 
         self.root = tk.Tk()
         self.root.title(f"{APP_NAME} v{__version__}")
-        self.root.geometry("1180x760")
-        self.root.minsize(960, 600)
+        self.root.geometry("1280x800")
+        self.root.minsize(1000, 640)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.theme_name, self.fonts = theme.apply_theme(self.root)
 
         self._collect()
         self._build()
+        self.toast = Toast(self.root, self.fonts)
         self._build_status_window()
+        self._start_hotkey()
+        self._page_anim = None
         self.show("overview")
         self._refresh()
 
@@ -109,20 +124,23 @@ class MainWindow:
 
         brand = tk.Frame(side, bg=theme.SIDEBAR_BG)
         brand.pack(fill="x", padx=18, pady=(20, 18))
-        logo = tk.Label(brand, text="Rx", font=f.brand, fg="#ffffff", bg=theme.ACCENT, width=3, pady=4)
+        logo = tk.Canvas(brand, width=40, height=40, bg=theme.SIDEBAR_BG, highlightthickness=0)
+        logo.create_oval(1, 1, 39, 39, fill="#2f80ed", outline="")
+        logo.create_oval(5, 5, 35, 35, fill="#1f6fd8", outline="")
+        logo.create_text(20, 20, text="Rx", fill="#ffffff", font=f.brand)
         logo.pack(side="left")
         names = tk.Frame(brand, bg=theme.SIDEBAR_BG)
         names.pack(side="left", padx=10)
-        tk.Label(names, text="Pha chế BVUB", font=f.brand, bg=theme.SIDEBAR_BG, fg=theme.TEXT).pack(anchor="w")
-        tk.Label(names, text="Tự động hóa", font=f.small, bg=theme.SIDEBAR_BG, fg=theme.MUTED).pack(anchor="w")
+        tk.Label(names, text="Pha chế BVUB", font=f.brand, bg=theme.SIDEBAR_BG, fg="#ffffff").pack(anchor="w")
+        tk.Label(names, text="Tự động hóa", font=f.small, bg=theme.SIDEBAR_BG, fg=theme.SIDEBAR_MUTED).pack(anchor="w")
 
         self.nav_items: dict[str, SidebarItem] = {}
         for key, icon_name, label, _cls in NAV:
             if key == "dev":
-                tk.Label(side, text="DÀNH CHO NGƯỜI PHÁT TRIỂN", font=f.caption, bg=theme.SIDEBAR_BG, fg=theme.MUTED).pack(
-                    anchor="w", padx=22, pady=(18, 4)
-                )
-            item = SidebarItem(side, f, theme.icon(f, icon_name), label, lambda k=key: self.show(k))
+                tk.Label(side, text="DÀNH CHO NGƯỜI PHÁT TRIỂN", font=f.caption, bg=theme.SIDEBAR_BG,
+                         fg=theme.SIDEBAR_MUTED).pack(anchor="w", padx=22, pady=(18, 4))
+            color = theme.PAGE_COLORS.get(key, theme.PAGE_COLORS["overview"])[0]
+            item = SidebarItem(side, f, theme.icon(f, icon_name), label, lambda k=key: self.show(k), color=color)
             item.pack(fill="x", padx=8, pady=1)
             self.nav_items[key] = item
 
@@ -130,9 +148,15 @@ class MainWindow:
         foot.pack(side="bottom", fill="x", padx=18, pady=16)
         self.side_pill = Pill(foot, f)
         self.side_pill.pack(anchor="w")
+        if self.hotkey_label:
+            self.side_hotkey = tk.Label(foot, text="", font=f.small, bg=theme.SIDEBAR_BG, fg=theme.SIDEBAR_TEXT,
+                                        justify="left", anchor="w")
+            self.side_hotkey.pack(anchor="w", pady=(10, 0))
+        else:
+            self.side_hotkey = None
         tk.Label(
             foot, text=f"{socket.gethostname()}\nphiên bản {__version__}", font=f.caption, justify="left",
-            bg=theme.SIDEBAR_BG, fg=theme.MUTED,
+            bg=theme.SIDEBAR_BG, fg=theme.SIDEBAR_MUTED,
         ).pack(anchor="w", pady=(8, 0))
 
         self.content = ttk.Frame(self.root)
@@ -146,7 +170,12 @@ class MainWindow:
         if self.current:
             self.pages[self.current].pack_forget()
         self.current = key
-        self.pages[key].pack(fill="both", expand=True)
+        page = self.pages[key]
+        # Hiệu ứng chuyển trang: trang mới trượt nhẹ từ phải sang.
+        if self._page_anim:
+            self._page_anim()
+        page.pack(fill="both", expand=True, padx=(36, 0))
+        self._page_anim = animate(page, 180, lambda t: page.pack_configure(padx=(int(36 * (1 - t)), 0)))
         for k, item in self.nav_items.items():
             item.set_active(k == key)
         self._refresh_page()
@@ -158,9 +187,75 @@ class MainWindow:
             from .status_window import StatusWindow
 
             self.status_window = StatusWindow(self.root, self._status_window_pos, self._status_window_only_running)
+            self.status_window.set_hotkey(self.hotkey_label, self.hotkey_error)
         except Exception:  # noqa: BLE001 - cửa sổ phụ lỗi thì app vẫn chạy
             log.exception("Không mở được cửa sổ trạng thái nhỏ")
             self.status_window = None
+
+    # ------------------------------------------------------------ phím tắt bật/tắt tự xuất Excel
+    def _parse_hotkey(self, text: str) -> None:
+        from ..hotkey import HotkeyError, parse_hotkey
+
+        try:
+            self.hotkey = parse_hotkey(text)
+        except HotkeyError as exc:
+            log.error("Phím tắt %r viết sai: %s", text, exc)
+            self.hotkey = None
+        if self.hotkey is not None and self.runner.has_feature(EXPORT_KEY):
+            self.hotkey_label = self.hotkey.label
+
+    def _start_hotkey(self) -> None:
+        if self.hotkey is None or not self.hotkey_label:
+            return
+        # Khi cửa sổ app đang được chọn: bắt phím bằng tkinter (máy không phải Windows cũng chạy được).
+        self.root.bind_all(self.hotkey.tk_sequence, lambda _e: self._hotkey_queue.put("app"))
+        from ..hotkey import GlobalHotkey
+
+        gh = GlobalHotkey(self.hotkey, lambda: self._hotkey_queue.put("global"))
+        if gh.supported:
+            if gh.start():
+                self._global_hotkey = gh
+                log.info("Phím tắt %s: bật/tắt tự xuất Excel (bấm được cả khi đang ở eHospital)", self.hotkey_label)
+            else:
+                self.hotkey_error = gh.error
+                log.warning("Không đăng ký được phím tắt %s: %s", self.hotkey_label, gh.error)
+                from ..userlog import WARN, user_event
+
+                user_event(WARN, f"Phím tắt {self.hotkey_label} không dùng được khi đang ở eHospital: {gh.error}",
+                           advice="Đổi phím trong config.toml (mục [app] hotkey_export) rồi mở lại app.")
+                if self.status_window is not None:
+                    self.status_window.set_hotkey(self.hotkey_label, self.hotkey_error)
+        self.root.after(HOTKEY_POLL_MS, self._poll_hotkey)
+
+    def _poll_hotkey(self) -> None:
+        pressed = False
+        try:
+            while True:
+                self._hotkey_queue.get_nowait()
+                pressed = True
+        except queue.Empty:
+            pass
+        if pressed:
+            self.toggle_export()
+        self.root.after(HOTKEY_POLL_MS, self._poll_hotkey)
+
+    def toggle_export(self, source: str = "") -> None:
+        """Bật/tắt chức năng Lấy file Excel từ eHospital và báo cho người dùng thấy ngay."""
+        if not self.runner.has_feature(EXPORT_KEY):
+            return
+        try:
+            running = self.runner.is_running(EXPORT_KEY)
+            enabled = self.runner.toggle(EXPORT_KEY, source or f"phím tắt {self.hotkey_label}")
+            title, sub = toggle_message(enabled, self.hotkey_label, running, self.runner.paused)
+            self.toast.show(title, sub, "ok" if enabled else "warn")
+            if self.status_window is not None:
+                self.status_window.flash(title, enabled)
+            self._refresh_now()
+        except Exception:  # noqa: BLE001
+            log.exception("Lỗi bật/tắt tự xuất Excel bằng phím tắt")
+
+    def export_enabled(self) -> bool | None:
+        return self.runner.is_enabled(EXPORT_KEY) if self.runner.has_feature(EXPORT_KEY) else None
 
     # ------------------------------------------------------------ dùng chung cho các trang
     open_path = staticmethod(open_path)
@@ -195,6 +290,22 @@ class MainWindow:
 
         self.root.after(step, lambda: visit(0))
 
+    def _refresh_now(self) -> None:
+        self._collect()
+        self._refresh_page()
+        self._refresh_sidebar()
+        self._refresh_status_window()
+
+    def _refresh_sidebar(self) -> None:
+        text, tone = viewmodel.overall_state(self.views, self.runner.paused)
+        self.side_pill.set(text, tone)
+        if self.side_hotkey is not None:
+            on = self.export_enabled()
+            state = "đang BẬT" if on else "đang TẮT"
+            self.side_hotkey.configure(
+                text=f"⌨ {self.hotkey_label}\nTự xuất Excel {state}", fg="#7ee2a8" if on else "#ffc857"
+            )
+
     def _on_close(self) -> None:
         if messagebox.askyesno(
             APP_NAME, "Tắt app thì máy sẽ ngừng tự động lấy file eHospital và các việc khác.\nTắt hẳn app?", icon="warning"
@@ -214,8 +325,7 @@ class MainWindow:
     def _refresh(self) -> None:
         try:
             self._collect()
-            text, tone = viewmodel.overall_state(self.views, self.runner.paused)
-            self.side_pill.set(text, tone)
+            self._refresh_sidebar()
             self._refresh_page()
         except Exception:  # noqa: BLE001 - không để lỗi hiển thị làm treo app
             log.exception("Lỗi cập nhật màn hình")
@@ -233,11 +343,17 @@ class MainWindow:
         if self.status_window is None or self.activity_log is None:
             return
         try:
-            self.status_window.refresh(self.views, self.runner.paused, self.activity_log.since(0))
+            self.status_window.refresh(
+                self.views, self.runner.paused, self.activity_log.since(0), self.export_enabled()
+            )
         except Exception:  # noqa: BLE001 - lỗi cửa sổ phụ: tắt nó đi, không làm phiền màn hình chính
             log.exception("Lỗi cửa sổ trạng thái nhỏ, đã tắt cửa sổ này")
             self.status_window.destroy()
             self.status_window = None
 
     def run(self) -> None:
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            if self._global_hotkey is not None:
+                self._global_hotkey.stop()

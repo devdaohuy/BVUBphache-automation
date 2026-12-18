@@ -30,7 +30,7 @@ def _fmt_time(dt: datetime, now: datetime) -> str:
 
 def summarize(views: Sequence[FeatureView], paused: bool, now: datetime) -> StatusSummary:
     """Một dòng tóm tắt: đang chạy gì / đang chờ tới mấy giờ / tạm dừng / có lỗi."""
-    running = [v.name for v in views if v.status == Status.RUNNING]
+    running = [v.title for v in views if v.status == Status.RUNNING]
     if running:
         return StatusSummary("ĐANG CHẠY: " + ", ".join(running), COLOR_RUNNING, True)
 
@@ -76,6 +76,11 @@ class AutoHide:
         self._was_running = False
         self._finished_at: float | None = None
         self._now = 0.0
+        self._poke_until = 0.0
+
+    def poke(self, now: float, seconds: float | None = None) -> None:
+        """Hiện cửa sổ thêm một lúc dù không chạy gì (ví dụ vừa bấm phím tắt, để người dùng thấy kết quả)."""
+        self._poke_until = now + (self.linger_s if seconds is None else seconds)
 
     def update(self, running: bool, now: float) -> bool:
         self._now = now
@@ -86,7 +91,7 @@ class AutoHide:
         if self._was_running:
             self._was_running = False
             self._finished_at = now
-        if not self.only_running:
+        if not self.only_running or now < self._poke_until:
             return True
         return self._finished_at is not None and now - self._finished_at < self.linger_s
 
@@ -110,3 +115,27 @@ def finished_headline(failed: bool, finished: datetime) -> tuple[str, str]:
     if failed:
         return f"XONG lúc {finished:%H:%M:%S} - có lỗi, xem màn hình chính", COLOR_ERROR
     return f"XONG lúc {finished:%H:%M:%S} - OK", COLOR_OK
+
+
+def hotkey_line(label: str, enabled: bool | None, error: str = "") -> tuple[str, str]:
+    """Dòng phím tắt cuối cửa sổ nhỏ: (chữ, màu). enabled=None khi không có chức năng xuất Excel."""
+    if not label:
+        return "", COLOR_OFF
+    if error:
+        return f"⌨ {label}: không dùng được ({error})", COLOR_ERROR
+    if enabled is None:
+        return f"⌨ {label}: bật/tắt tự xuất Excel", COLOR_OFF
+    state = "ĐANG BẬT" if enabled else "ĐANG TẮT"
+    return f"⌨ {label}  bật/tắt tự xuất Excel · {state}", COLOR_OK if enabled else COLOR_PAUSED
+
+
+def toggle_message(enabled: bool, label: str, running: bool, paused: bool) -> tuple[str, str]:
+    """(dòng chính, dòng phụ) báo kết quả khi người dùng bấm phím tắt bật/tắt tự xuất Excel."""
+    how = f"bằng phím {label}" if label else "bằng phím tắt"
+    if enabled:
+        title = "Đã BẬT tự xuất Excel"
+        sub = f"{how}. " + ("App đang tạm dừng: bấm Chạy theo lịch để chạy." if paused else "App sẽ tự lấy file theo lịch.")
+    else:
+        title = "Đã TẮT tự xuất Excel"
+        sub = f"{how}. " + ("Đang xuất dở: app dừng sau bước đang làm." if running else "App không tự lấy file nữa.")
+    return title, sub

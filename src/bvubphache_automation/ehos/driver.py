@@ -12,7 +12,7 @@ import shutil
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, Sequence
+from typing import Any, Callable, Protocol, Sequence
 
 from ..config import EhospitalSection, Step
 from ..fileutils import find_newest_file, wait_for_stable_file
@@ -31,6 +31,10 @@ class DriverError(Exception):
 
 class NotConfiguredError(DriverError):
     """Chưa khai báo đủ trong config.toml."""
+
+
+class StoppedError(DriverError):
+    """Người dùng tắt chức năng giữa chừng: dừng trước bước kế tiếp."""
 
 
 class StepError(DriverError):
@@ -79,6 +83,8 @@ class PywinautoEhosDriver:
         self.cfg = cfg
         self._app: Any = None
         self._main: Any = None
+        # Chức năng gắn hàm này: trả về True khi người dùng tắt giữa chừng, dừng trước bước kế tiếp.
+        self.should_stop: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------ kết nối
 
@@ -197,6 +203,8 @@ class PywinautoEhosDriver:
         self.connect()
         produced: Path | None = None
         for i, step in enumerate(steps, start=1):
+            if self.should_stop is not None and self.should_stop():
+                raise StoppedError(f"dừng trước bước {i}/{len(steps)} vì người dùng tắt chức năng")
             log.debug("Bước %d/%d: %s", i, len(steps), step.label())
             try:
                 result = self._run_step(i, step, output_path)

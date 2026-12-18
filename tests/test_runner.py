@@ -83,3 +83,34 @@ def test_not_configured():
     r.tick()
     v = r.snapshot()[0]
     assert v.status == Status.NOT_CONFIGURED and v.consecutive_failures == 0
+
+
+class StopAwareFeature(Feature):
+    """Giả lập chức năng đang chạy thì người dùng bấm phím tắt tắt nó."""
+
+    key = "export"
+    name = "Export"
+
+    def __init__(self):
+        super().__init__(ALWAYS)
+        self.runner = None
+        self.saw_stop = None
+
+    def run(self):
+        self.runner.set_enabled(self.key, False, "phím tắt Ctrl+Alt+E")
+        self.saw_stop = self.stop_requested
+        return FeatureResult(True, "dừng giữa chừng")
+
+
+def test_toggle_and_stop_while_running():
+    f = StopAwareFeature()
+    r = JobRunner([f], now=Clock())
+    f.runner = r
+    assert r.has_feature("export") and not r.has_feature("x")
+    assert r.tick()
+    assert f.saw_stop is True
+    view = r.snapshot()[0]
+    assert view.status == Status.DISABLED and not view.enabled
+    assert r.toggle("export") is True
+    assert not f.stop_requested and r.is_enabled("export")
+    assert r.toggle("export") is False and not f.stop_requested  # không chạy thì không cần dừng

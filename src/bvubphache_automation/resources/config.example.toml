@@ -21,6 +21,9 @@ start_paused = false
 status_window = "top-right"
 # true = chỉ hiện khi app đang thao tác (và 15 giây sau khi xong để xem kết quả); false = luôn hiện.
 status_window_only_running = true
+# Phím tắt bật/tắt nhanh "Lấy file Excel từ eHospital" (tự xuất Excel). Bấm được cả khi đang ở eHospital.
+# Viết như "ctrl+alt+e", "ctrl+alt+f9"; phải có ctrl, alt hoặc win. "" = không dùng phím tắt.
+hotkey_export = "ctrl+alt+e"
 
 
 [ehospital]
