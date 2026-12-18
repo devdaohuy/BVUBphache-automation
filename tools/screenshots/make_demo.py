@@ -57,7 +57,7 @@ found = {m: {"trangThai": "Đợi", "soThuoc": 2, "soLanInNhan": 0} for m in ma_
 store = OrderStore(demo / "data" / DB_NAME)
 store.save_web_status(found, missing, "bvubphache-worker-staging.bvubphache.workers.dev", datetime(2026, 12, 18, 8, 5))
 store.close() if hasattr(store, "close") else None
-print("web_status:", len(found), "có,", len(missing), "chưa có")
+print("web_status:", len(found), "found,", len(missing), "missing")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")
 cfg = cfg.replace("start_paused = false", "start_paused = true")
