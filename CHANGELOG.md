@@ -4,7 +4,7 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
-### Bản 0.7.3 (nhánh feature/tren-web)
+### Bản 0.7.3
 - Trang Danh sách đơn có nhãn **✓ Có trên web** / **✗ Chưa có trên web**. Khi đang gửi thật, sau mỗi lượt gửi app
   hỏi app web (`POST /integrations/automation/orders/lookup`, chỉ đọc) các đơn của 3 ngày y lệnh gần nhất: mỗi
   5 phút, và ngay sau khi gửi có đơn mới. Kết quả lưu trong bảng `web_status` của `data/don-pha-che.sqlite3`.
