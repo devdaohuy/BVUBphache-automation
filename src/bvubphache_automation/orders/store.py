@@ -80,6 +80,17 @@ CREATE INDEX IF NOT EXISTS lines_order ON lines(order_key);
 CREATE INDEX IF NOT EXISTS lines_day ON lines(ngay_y_lenh);
 CREATE INDEX IF NOT EXISTS lines_khoa ON lines(khoa);
 CREATE INDEX IF NOT EXISTS lines_drug ON lines(ma_thuoc, ten_thuoc);
+-- Kết quả tra trên app web (bản 0.7.3): mỗi mã đơn một dòng, lần tra sau ghi đè.
+CREATE TABLE IF NOT EXISTS web_status (
+    ma_don TEXT PRIMARY KEY,
+    found INTEGER NOT NULL,
+    trang_thai TEXT NOT NULL DEFAULT '',
+    so_thuoc INTEGER,
+    so_lan_in INTEGER NOT NULL DEFAULT 0,
+    thoi_gian_in TEXT NOT NULL DEFAULT '',
+    checked_at TEXT NOT NULL,
+    worker TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -112,6 +123,12 @@ class OrderSummary:
     first_seen: str
     last_seen: str
     qty_lines: int = 0  # dòng có chỗ có thể sai số lượng (bản 0.7)
+    # Tra trên app web (bản 0.7.3). web_found None = chưa tra.
+    web_found: bool | None = None
+    web_trang_thai: str = ""
+    web_so_lan_in: int = 0
+    web_checked_at: str = ""
+    web_worker: str = ""
 
 
 @dataclass
@@ -365,6 +382,62 @@ class OrderStore:
             self.revision += 1
         return count
 
+    # ------------------------------------------------------------------ tra trên app web
+    def ma_don_recent(self, days: int) -> list[str]:
+        """Mã đơn của `days` ngày y lệnh gần nhất (bỏ dòng không có mã đơn), mới trước."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ma_don, MAX(ngay_y_lenh) AS d FROM lines WHERE ma_don <> '' AND ngay_y_lenh IN"
+                " (SELECT DISTINCT ngay_y_lenh FROM lines WHERE ngay_y_lenh <> '' ORDER BY ngay_y_lenh DESC LIMIT ?)"
+                " GROUP BY ma_don ORDER BY d DESC, ma_don DESC",
+                (max(1, days),),
+            ).fetchall()
+        return [r["ma_don"] for r in rows]
+
+    def save_web_status(
+        self, found: dict[str, dict], missing: Iterable[str], worker: str, now: datetime | None = None
+    ) -> tuple[int, int]:
+        """Ghi kết quả tra. Trả về (số đơn có, số đơn chưa có)."""
+        at = (now or datetime.now()).isoformat(timespec="seconds")
+        missing = [m for m in missing if m not in found]
+        with self._lock, self._conn:
+            for ma_don, info in found.items():
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO web_status(ma_don, found, trang_thai, so_thuoc, so_lan_in, thoi_gian_in,"
+                    " checked_at, worker) VALUES (?, 1, ?, ?, ?, ?, ?, ?)",
+                    (
+                        str(ma_don), str(info.get("trangThai") or ""), _int_or_none(info.get("soThuoc")),
+                        _int_or_none(info.get("soLanInNhan")) or 0, str(info.get("thoiGianIn") or ""), at, worker,
+                    ),
+                )
+            for ma_don in missing:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO web_status(ma_don, found, checked_at, worker) VALUES (?, 0, ?, ?)",
+                    (str(ma_don), at, worker),
+                )
+            self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('web_checked_at', ?)", (at,))
+            self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('web_worker', ?)", (worker,))
+            self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('web_error', '')")
+            self.revision += 1
+        return len(found), len(missing)
+
+    def note_web_error(self, text: str, now: datetime | None = None) -> None:
+        at = (now or datetime.now()).isoformat(timespec="seconds")
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('web_error', ?)", (f"{at}|{text}",))
+            self.revision += 1
+
+    def web_status(self, ma_dons: Iterable[str]) -> dict[str, sqlite3.Row]:
+        codes = [m for m in dict.fromkeys(ma_dons) if m]
+        out: dict[str, sqlite3.Row] = {}
+        with self._lock:
+            for start in range(0, len(codes), 500):
+                chunk = codes[start : start + 500]
+                marks = ",".join("?" * len(chunk))
+                for r in self._conn.execute(f"SELECT * FROM web_status WHERE ma_don IN ({marks})", chunk):
+                    out[r["ma_don"]] = r
+        return out
+
     # ------------------------------------------------------------------ đọc cho màn hình
     def stats(self) -> dict[str, int]:
         with self._lock:
@@ -423,6 +496,7 @@ class OrderStore:
         )
         with self._lock:
             rows = self._conn.execute(sql, [*params, limit]).fetchall()
+        web = self.web_status(r["ma_don"] for r in rows if r["ma_don"])
         return [
             OrderSummary(
                 order_key=r["order_key"], ma_don=r["ma_don"] or "", ma_bn=r["ma_bn"] or "", ten_bn=r["ten_bn"] or "",
@@ -432,6 +506,7 @@ class OrderStore:
                 web_created=bool(r["web_created"]), printed_lines=int(r["printed"] or 0),
                 issue_lines=int(r["issues"] or 0), first_seen=r["first_seen"] or "", last_seen=r["last_seen"] or "",
                 qty_lines=int(r["qty"] or 0),
+                **_web_fields(web.get(r["ma_don"] or "")),
             )
             for r in rows
         ]
@@ -572,3 +647,22 @@ def _line_record(r: sqlite3.Row) -> LineRecord:
         seen_count=int(r["seen_count"]), sent_at=r["sent_at"], sent_worker=r["sent_worker"], sent_job_id=r["sent_job_id"],
         web_created=bool(r["web_created"]), printed_at=r["printed_at"], file_name=r["file_name"] or "",
     )
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _web_fields(row: sqlite3.Row | None) -> dict[str, Any]:
+    if row is None:
+        return {}
+    return {
+        "web_found": bool(row["found"]),
+        "web_trang_thai": row["trang_thai"] or "",
+        "web_so_lan_in": int(row["so_lan_in"] or 0),
+        "web_checked_at": row["checked_at"] or "",
+        "web_worker": row["worker"] or "",
+    }

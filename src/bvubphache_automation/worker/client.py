@@ -24,6 +24,9 @@ IMPORT_JOBS_PATH = "/integrations/automation/import-jobs"
 # Báo Telegram qua bot đang có của worker (app không giữ token bot). Đề xuất cho worker ngày 18/12/2026;
 # worker chưa có đường này thì trả 404 và app chỉ ghi log.
 ALERTS_PATH = "/integrations/automation/alerts"
+# Tra đơn đã có trên app web (worker staging 2b272f3 trở đi). Chỉ đọc; trả trạng thái, không có dữ liệu bệnh nhân.
+LOOKUP_PATH = "/integrations/automation/orders/lookup"
+LOOKUP_BATCH = 500  # worker nhận tối đa 500 mã mỗi lần
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +148,22 @@ class WorkerClient:
     def send_alert(self, alert: dict[str, Any]) -> dict[str, Any]:
         """Nhờ worker báo Telegram. alert: {kind, title, detail, fileName, format}; không có tên bệnh nhân."""
         return self._call("POST", ALERTS_PATH, alert)
+
+    def lookup_orders(self, ma_dons: list[str]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """Tra các mã đơn trên app web, mỗi lần tối đa 500 mã. Trả về (found, missing):
+        found = {mã đơn: {trangThai, soThuoc, soLanInNhan, thoiGianIn, createdAt}}, missing = mã chưa có."""
+        codes = list(dict.fromkeys(str(m).strip() for m in ma_dons if str(m).strip()))
+        found: dict[str, dict[str, Any]] = {}
+        missing: list[str] = []
+        for start in range(0, len(codes), LOOKUP_BATCH):
+            data = self._call("POST", LOOKUP_PATH, {"maDon": codes[start : start + LOOKUP_BATCH]})
+            part = data.get("found")
+            if isinstance(part, dict):
+                found.update({str(k): v if isinstance(v, dict) else {} for k, v in part.items()})
+            gone = data.get("missing")
+            if isinstance(gone, list):
+                missing.extend(str(m) for m in gone)
+        return found, missing
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""

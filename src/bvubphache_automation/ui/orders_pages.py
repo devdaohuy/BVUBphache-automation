@@ -6,6 +6,7 @@ Dữ liệu ở data/don-pha-che.sqlite3 (orders/store.py), luồng nền orders
 from __future__ import annotations
 
 import logging
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_ORDERS = 1500
+BUSY_SECONDS = 2.0
 
 
 class FilterBar(ttk.Frame):
@@ -236,6 +238,7 @@ class _StorePage(Page):
         self.btn_scan.pack(side="right", padx=12)
         self._revision = -1
         self._dirty = True
+        self._busy_until = 0.0  # đang cuộn/bấm trên bảng thì để dữ liệu mới vẽ sau, khỏi giật
 
     @property
     def store(self):
@@ -261,6 +264,8 @@ class _StorePage(Page):
             self.updated.configure(text="Không mở được kho đơn (data\\don-pha-che.sqlite3), xem trang Kỹ thuật")
             return
         self.updated.configure(text=self._status_text())
+        if not self._dirty and time.monotonic() < self._busy_until:
+            return
         if self.store.revision != self._revision or self._dirty:
             self._revision = self.store.revision
             self._dirty = False
@@ -272,6 +277,10 @@ class _StorePage(Page):
     def mark_dirty(self) -> None:
         self._dirty = True
         self.refresh()
+
+    def touch(self, _event=None) -> None:
+        """Người dùng đang cuộn/bấm trên bảng: dữ liệu mới (lượt đọc file, lượt gửi) đợi 2 giây mới vẽ lại."""
+        self._busy_until = time.monotonic() + BUSY_SECONDS
 
     def reload(self) -> None:  # pragma: no cover - lớp con làm
         raise NotImplementedError
@@ -297,6 +306,9 @@ class OrdersPage(_StorePage):
         self.only_issues = tk.BooleanVar(value=False)
         ttk.Checkbutton(row2, text="Chỉ đơn cần xem lại (trường trống, số lượng)", style="Switch.TCheckbutton",
                         variable=self.only_issues, command=self.mark_dirty).pack(side="left")
+        self.only_missing = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row2, text="Chỉ đơn chưa có trên web", style="Switch.TCheckbutton",
+                        variable=self.only_missing, command=self.mark_dirty).pack(side="left", padx=(16, 0))
         self.expand = tk.BooleanVar(value=True)
         ttk.Checkbutton(row2, text="Hiện dòng thuốc", style="Switch.TCheckbutton",
                         variable=self.expand, command=self._toggle_expand).pack(side="left", padx=16)
@@ -365,6 +377,10 @@ class OrdersPage(_StorePage):
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
         self._row_images: dict[str, object] = {}
         self.status_col = BadgeColumn(self.tree, "trang_thai", self._row_images.get)
+        self.status_col.on_scroll = self.touch
+        for w, seq in ((self.tree, "<KeyPress>"), (self.tree, "<ButtonPress-1>"), (ys, "<ButtonPress-1>"),
+                       (ys, "<B1-Motion>")):
+            w.bind(seq, self.touch, add="+")
         self.tree.bind("<Configure>", self._on_tree_resize, add="+")
         panes.add(table, weight=3)
 
@@ -374,6 +390,18 @@ class OrdersPage(_StorePage):
         self._lines: dict[str, list] = {}
         self._line_by_iid: dict[str, object] = {}
         self.detail.show_message("Chọn một đơn để xem đầy đủ thông tin: mỗi dòng thuốc một hàng, mỗi cột Excel một cột.")
+
+    def _status_text(self) -> str:
+        text = super()._status_text()
+        store = self.store
+        if store is None:
+            return text
+        try:
+            web = view.web_status_text(store.get_meta("web_checked_at"), store.get_meta("web_worker"),
+                                       store.get_meta("web_error"))
+        except Exception:  # noqa: BLE001
+            return text
+        return f"{text}   ·   {web}" if text else web
 
     def _on_tree_resize(self, event) -> None:
         if abs(event.width - getattr(self, "_tree_w", 0)) > 8:
@@ -403,6 +431,8 @@ class OrdersPage(_StorePage):
         orders = store.orders(day, khoa, query or None, limit=MAX_ORDERS + 1)
         if self.only_issues.get():
             orders = [o for o in orders if o.issue_lines or o.qty_lines]
+        if self.only_missing.get():
+            orders = [o for o in orders if o.web_found is False]
         cut = len(orders) > MAX_ORDERS
         orders = orders[:MAX_ORDERS]
         lines = store.lines_for(o.order_key for o in orders)

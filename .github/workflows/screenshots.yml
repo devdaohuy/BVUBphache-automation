@@ -5,7 +5,7 @@ name: Chụp ảnh giao diện (Windows)
 on:
   push:
     branches: ["feature/**"]
-    paths: ["src/**", "tools/screenshots/**", ".github/workflows/screenshots.yml", "requirements.txt"]
+    paths: ["src/**", "tools/screenshots/**", "tools/bench/**", ".github/workflows/screenshots.yml", "requirements.txt"]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,17 @@ jobs:
           python ..\tools\screenshots\shoot.py ..\shots
           Pop-Location
           Get-ChildItem shots
+      - name: Đo độ mượt khi cuộn Danh sách đơn (dữ liệu giả nhân 12 lần)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          python tools/screenshots/make_demo.py . demo-big
+          python tools/bench/make_big.py demo-big 12
+          $env:PYTHONPATH = "$PWD\src"
+          $env:PYTHONIOENCODING = "utf-8"
+          Push-Location demo-big
+          python ..\tools\bench\scroll.py ..\shots\do-cuon.txt
+          Pop-Location
       - uses: actions/upload-artifact@v4
         with:
           name: anh-chup-giao-dien
@@ -47,6 +58,7 @@ jobs:
           Push-Location out
           git init -q -b main
           Copy-Item ..\shots\*.png .
+          Copy-Item ..\shots\*.txt . -ErrorAction SilentlyContinue
           git add -A
           git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "Ảnh chụp giao diện ${{ github.sha }}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$branch"

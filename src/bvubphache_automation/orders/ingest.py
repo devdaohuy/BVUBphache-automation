@@ -206,7 +206,7 @@ class OrderIngestor:
                 result.files_failed += 1
                 user_event(
                     ERROR,
-                    f"Danh sách đơn: không đọc được file {c.target_name} {c.path.name}",
+                    f"Danh sách đơn: không đọc được file {c.target_name} vừa xuất",
                     advice="File có thể bị hỏng khi xuất. Lần xuất sau app sẽ đọc file mới; nếu lặp lại thì báo người phụ trách app.",
                 )
             return
@@ -280,14 +280,14 @@ class OrderIngestor:
             parts.insert(0, "file thiếu cột " + ", ".join(data.missing_columns))
             self.store.set_meta("missing_columns_reported", missing_key)
         if parts:
-            advice = ("Các trường này hiển thị trống trên trang Danh sách đơn pha chế. Xem lại trên eHospital nếu cần; "
-                      "số dòng Excel cụ thể ở trang Kỹ thuật.")
+            advice = ("Các trường này hiển thị trống trên trang Danh sách đơn pha chế. Bật \"Chỉ đơn cần xem lại\" "
+                      "để thấy các đơn đó, rồi xem lại trên eHospital nếu cần.")
             if qty_spots:
                 advice = ("Mở trang Danh sách đơn pha chế, bật \"Chỉ đơn cần xem lại\", đơn có nhãn ⚠ Số lượng là đơn "
                           "cần sửa trong eHospital rồi xuất lại. " + advice)
-            user_event(WARN, f"Danh sách đơn ({c.target_name}, {c.path.name}): " + "; ".join(parts), advice=advice)
+            user_event(WARN, f"Danh sách đơn, file {c.target_name} {_when(c.mtime)}: " + "; ".join(parts), advice=advice)
         elif new_orders:
-            user_event(OK, f"Danh sách đơn: thêm {new_orders} đơn mới từ file {c.target_name}")
+            user_event(OK, f"Danh sách đơn: thêm {new_orders} đơn mới từ file {c.target_name} {_when(c.mtime)}")
 
     def _new_invalid(self, c: Candidate, data: excel.ExcelFile) -> list[dict]:
         """Dòng bị bỏ chưa báo lần nào (cùng nội dung dòng thì chỉ báo một lần)."""
@@ -421,6 +421,11 @@ class OrderSync:
 
 def _ts(mtime: float) -> str:
     return datetime.fromtimestamp(mtime).isoformat(timespec="seconds")
+
+
+def _when(mtime: float) -> str:
+    """Giờ xuất file cho dược sĩ, ví dụ "xuất lúc 08:00 18/12", để hai file khác ngày không trông như lặp."""
+    return datetime.fromtimestamp(mtime).strftime("xuất lúc %H:%M %d/%m")
 
 
 def _short_list(items: list[int], limit: int = 30) -> str:

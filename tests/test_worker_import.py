@@ -416,7 +416,13 @@ def test_plain_summaries_for_pharmacists(tmp_path):
     feat, exports = make(tmp_path / "b", FakeClient(), formats={"yeu_cau": "YEU_CAU_PHA"})
     write_export(exports / "YeuCau_20261216_090000.xlsx")
     sent = feat.run()
-    assert "đã gửi xong: 1 đơn mới" in sent.summary, sent.summary
+    assert sent.summary == "Yêu cầu có 1 đơn mới", sent.summary
+    # gửi lên bản thử thì nói rõ
+    (tmp_path / "c").mkdir()
+    feat, exports = make(tmp_path / "c", FakeClient(), formats={"yeu_cau": "YEU_CAU_PHA"},
+                         base_url="https://bvub-staging.example.dev")
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().summary == "Yêu cầu có 1 đơn mới (gửi lên app web bản thử)"
 
 
 def test_failed_step_is_named(tmp_path):
@@ -552,15 +558,21 @@ def test_worker_warnings_are_shown(tmp_path):
     class Warns(FakeClient):
         def get_import_job(self, job_id):
             resp = super().get_import_job(job_id)
-            resp["result"] = {"warnings": [{"code": "unmatched_drug", "message": "Thuốc mã 4.101 chưa có trong danh mục"}]}
+            resp["result"] = {"warnings": [
+                {"code": "dsDaSuaTay", "message": "Đơn 1000000001 thuốc 4.101: giữ số DS sửa"},
+                {"code": "la", "message": "x"},
+            ]}
             return resp
 
     feat, exports = make(tmp_path, Warns(), formats={"yeu_cau": "YEU_CAU_PHA"})
     write_export(exports / "YeuCau_20261216_090000.xlsx")
     result = feat.run()
-    assert result.ok and "app web báo 1 cảnh báo" in result.summary
+    assert result.ok
+    assert result.summary == ("Yêu cầu có 1 đơn mới; app web lưu ý: 1 thuốc dược sĩ đã sửa số lượng trên web, "
+                              "app web giữ số đã sửa, 1 lưu ý khác của app web"), result.summary
+    assert "1000000001" not in result.summary and "Kỹ thuật" not in result.summary
     ev = [e for e in _events(tmp_path) if e["su_kien"] == "worker_canh_bao"][0]
-    assert ev["ma"] == {"unmatched_drug": 1} and "message" not in json.dumps(ev)
+    assert ev["ma"] == {"dsDaSuaTay": 1, "la": 1} and "message" not in json.dumps(ev)
 
 
 def _reexport(src, dst, stamp):
@@ -595,3 +607,110 @@ def test_same_rows_reexported_are_not_resent(tmp_path):
     wb.save(third)
     feat.run()
     assert len(client.created) == 2
+
+
+class FakeOrderStore:
+    def __init__(self):
+        self.saved = []
+        self.errors = []
+
+    def ma_don_recent(self, days):
+        return ["1000000001", "1000000002"]
+
+    def save_web_status(self, found, missing, worker, now=None):
+        self.saved.append((dict(found), list(missing), worker))
+        return len(found), len(missing)
+
+    def note_web_error(self, text, now=None):
+        self.errors.append(text)
+
+
+class LookupClient(FakeClient):
+    def __init__(self, *a, fail=False, **k):
+        super().__init__(*a, **k)
+        self.lookups = 0
+        self.fail = fail
+
+    def lookup_orders(self, codes):
+        self.lookups += 1
+        if self.fail:
+            raise WorkerError("worker báo lỗi 500: x", 500)
+        return {codes[0]: {"trangThai": "Đợi"}}, codes[1:]
+
+
+def test_send_then_looks_up_orders_on_web(tmp_path):
+    client = LookupClient()
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    store = FakeOrderStore()
+    feat._order_store = store
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().ok
+    assert client.lookups == 1 and store.saved[0][2] == "w.example.dev"
+    feat.run()  # chưa tới 5 phút, không có đơn mới: không tra lại
+    assert client.lookups == 1
+
+
+def test_lookup_failure_does_not_fail_send(tmp_path):
+    client = LookupClient(fail=True)
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    store = FakeOrderStore()
+    feat._order_store = store
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().ok
+    assert store.errors and not store.saved
+
+
+def test_dry_run_and_lookup_off_do_not_look_up(tmp_path):
+    client = LookupClient()
+    feat, exports = make(tmp_path, client, mode="dry_run")
+    feat._order_store = FakeOrderStore()
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    feat.run()
+    (tmp_path / "b").mkdir()
+    feat2, exports2 = make(tmp_path / "b", client, lookup_web=False, formats={"yeu_cau": "YEU_CAU_PHA"})
+    feat2._order_store = FakeOrderStore()
+    write_export(exports2 / "YeuCau_20261216_090000.xlsx")
+    feat2.run()
+    assert client.lookups == 0
+
+
+def test_nothing_new_is_quiet_for_pharmacists(tmp_path):
+    class NoNew(FakeClient):
+        def get_import_job(self, job_id):
+            resp = super().get_import_job(job_id)
+            resp["job"]["summary"] = {"total": 3, "created": 0, "updated": 0, "unchanged": 3, "error": 0}
+            resp["newMaDon"] = []
+            return resp
+
+    feat, exports = make(tmp_path, NoNew(), formats={"yeu_cau": "YEU_CAU_PHA"})
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    result = feat.run()
+    assert result.ok and result.quiet, result.summary
+
+
+def test_status_window_shows_only_pharmacist_lines(tmp_path):
+    """Cửa sổ trạng thái nhỏ không còn dòng kỹ thuật ([gui-worker] JSON, job, HTTP)."""
+    import logging
+
+    from bvubphache_automation.logs import make_activity_handler
+    from bvubphache_automation.userlog import OK, user_event
+
+    handler = make_activity_handler()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    old = root.level
+    root.setLevel(logging.DEBUG)
+    try:
+        feat, exports = make(tmp_path, FakeClient(), formats={"yeu_cau": "YEU_CAU_PHA"})
+        write_export(exports / "YeuCau_20261216_090000.xlsx")
+        feat.run()
+        user_event(OK, "Gửi đơn lên app BVUBphache: Yêu cầu có 1 đơn mới")
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old)
+    texts = [e.text for e in handler.since(0)]
+    assert "Đang đọc file Yêu cầu" in texts and "Đang gửi file Yêu cầu lên app web" in texts
+    assert texts[-1] == "Gửi đơn lên app BVUBphache: Yêu cầu có 1 đơn mới"
+    joined = "\n".join(texts)
+    for dev in ("[gui-worker]", "job", "worker", "{", "[nhat-ky]", "http"):
+        assert dev not in joined, dev

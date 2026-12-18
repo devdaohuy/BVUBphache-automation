@@ -221,8 +221,10 @@ class MainWindow:
                 log.warning("Không đăng ký được phím tắt %s: %s", self.hotkey_label, gh.error)
                 from ..userlog import WARN, user_event
 
-                user_event(WARN, f"Phím tắt {self.hotkey_label} không dùng được khi đang ở eHospital: {gh.error}",
-                           advice="Đổi phím trong config.toml (mục [app] hotkey_export) rồi mở lại app.")
+                # Lý do kỹ thuật (mã lỗi Windows) chỉ ở log kỹ thuật bên trên.
+                user_event(WARN, f"Phím tắt {self.hotkey_label} không dùng được khi đang ở eHospital "
+                           "(có thể chương trình khác đã dùng phím này)",
+                           advice="Vẫn bật / tắt được bằng nút trên app. Muốn dùng phím khác thì báo người phụ trách app.")
                 if self.status_window is not None:
                     self.status_window.set_hotkey(self.hotkey_label, self.hotkey_error)
         self.root.after(HOTKEY_POLL_MS, self._poll_hotkey)

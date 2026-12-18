@@ -135,6 +135,11 @@ class WorkerImportSection:
     # true = file có hai dòng thuốc giống hệt nhau, hoặc cùng mã thuốc khác liều trong cùng một đơn thì không gửi,
     # ghi nhật ký và nhờ worker báo Telegram (bản 0.7). false = vẫn gửi, chỉ ghi cảnh báo.
     block_quantity_issues: bool = True
+    # Tra trên app web xem đơn nào đã có (bản 0.7.3): chỉ khi mode = "send", mỗi lookup_minutes phút,
+    # các đơn của lookup_days ngày y lệnh gần nhất. Chỉ đọc, không đổi gì trên app web.
+    lookup_web: bool = True
+    lookup_minutes: int = 5
+    lookup_days: int = 3
     # key màn hình bên [ehos_export.targets] -> loại file trên worker
     formats: tuple[tuple[str, str], ...] = (("yeu_cau", "YEU_CAU_PHA"), ("da_pha", "DA_PHA"))
 
@@ -319,6 +324,9 @@ def _parse_worker_import(raw: dict) -> WorkerImportSection:
         keep_days=_get(raw, "keep_days", default.keep_days, int, where),
         max_failures_before_alert=max(1, _get(raw, "max_failures_before_alert", 2, int, where)),
         block_quantity_issues=_get(raw, "block_quantity_issues", default.block_quantity_issues, bool, where),
+        lookup_web=_get(raw, "lookup_web", default.lookup_web, bool, where),
+        lookup_minutes=max(1, _get(raw, "lookup_minutes", default.lookup_minutes, int, where)),
+        lookup_days=max(1, _get(raw, "lookup_days", default.lookup_days, int, where)),
         formats=tuple(formats),
     )
 
