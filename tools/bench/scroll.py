@@ -99,6 +99,49 @@ def run(self):
             r.update()
             reloads.append(time.perf_counter() - t)
         say(f"Vẽ lại cả bảng: trung bình {sum(reloads) / len(reloads) * 1000:.0f} ms, chậm nhất {max(reloads) * 1000:.0f} ms")
+        # thử từng phần ảnh của Sun Valley (cộng dồn, chỉ để đo, tắt nhãn)
+        from tkinter import ttk
+        st = ttk.Style(r)
+        bc.BadgeColumn.refresh = lambda self: None
+        p.status_col._hide()
+
+        def variant(label, fn):
+            try:
+                fn()
+                p.tree.yview_moveto(0)
+                r.update()
+                t = steps(p, 120, 3)
+                say(f"Cuộn 3 dòng, tắt nhãn, {label}: trung bình {sum(t) / len(t) * 1000:.1f} ms")
+            except Exception as e:  # noqa: BLE001
+                say(f"Không đo được {label}: {e}")
+
+        def flat_heading():
+            st.element_create("BenchHead.cell", "from", "default")
+            lay = st.layout("Heading")
+            st.layout("Heading", [("BenchHead.cell", lay[0][1])] if lay and lay[0][0] == "Treeheading.cell" else lay)
+            st.layout("Treeview.Heading", st.layout("Heading"))
+
+        def flat_indicator():
+            st.element_create("BenchItem.indicator", "from", "default")
+            def swap(items):
+                out = []
+                for name, opts in items:
+                    opts = dict(opts)
+                    if "children" in opts:
+                        opts["children"] = swap(opts["children"])
+                    out.append(("BenchItem.indicator" if name == "Treeitem.indicator" else name, opts))
+                return out
+            st.layout("Item", swap(st.layout("Item")))
+            st.layout("Treeview.Item", swap(st.layout("Item")))
+
+        def no_scrollbar():
+            for w in p.tree.master.winfo_children():
+                if isinstance(w, ttk.Scrollbar):
+                    w.grid_remove() if w.winfo_manager() == "grid" else w.pack_forget()
+
+        variant("tiêu đề cột phẳng", flat_heading)
+        variant("thêm mũi tên mở rộng phẳng", flat_indicator)
+        variant("thêm ẩn thanh cuộn", no_scrollbar)
         # so sánh: cùng bảng, tắt nhãn, giao diện mặc định của Tk thay vì Sun Valley (chỉ để đo)
         try:
             from tkinter import ttk
@@ -106,6 +149,7 @@ def run(self):
             st.theme_use("vista" if "vista" in st.theme_names() else "clam")
             bc.BadgeColumn.refresh = lambda self: None
             p.status_col._hide()
+            p.tree.yview_moveto(0)
             r.update()
             t = steps(p, 120, 3)
             say(f"Cuộn 3 dòng, tắt nhãn, giao diện mặc định {st.theme_use()}: trung bình {sum(t) / len(t) * 1000:.1f} ms")
