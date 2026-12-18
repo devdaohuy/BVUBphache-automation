@@ -7,7 +7,22 @@ import sys, time
 from pathlib import Path
 
 from bvubphache_automation import main as m
+from bvubphache_automation.ui import badge_column as bc
 from bvubphache_automation.ui import main_window as mw
+
+spent = {"badges": 0.0}
+_orig_refresh = bc.BadgeColumn.refresh
+
+
+def _timed_refresh(self):
+    t = time.perf_counter()
+    try:
+        return _orig_refresh(self)
+    finally:
+        spent["badges"] += time.perf_counter() - t
+
+
+bc.BadgeColumn.refresh = _timed_refresh
 
 out = Path(sys.argv[1])
 lines: list[str] = []
@@ -54,8 +69,26 @@ def run(self):
         kids = sum(len(p.tree.get_children(i)) for i in p.tree.get_children())
         say(f"Bảng: {len(p.tree.get_children())} đơn, {kids} dòng thuốc")
         for label, n, units in (("Cuộn xuống 1 dòng", 120, 1), ("Cuộn xuống 3 dòng", 120, 3), ("Cuộn lên 3 dòng", 120, -3)):
+            spent["badges"] = 0.0
             t = steps(p, n, units)
-            say(f"{label}: trung bình {sum(t) / len(t) * 1000:.1f} ms, chậm nhất {max(t) * 1000:.1f} ms")
+            say(f"{label}: trung bình {sum(t) / len(t) * 1000:.1f} ms, chậm nhất {max(t) * 1000:.1f} ms"
+                f" (vẽ nhãn trạng thái {spent['badges'] / n * 1000:.1f} ms)")
+        # cùng bảng nhưng tắt nhãn trạng thái: phần còn lại là Treeview tự vẽ
+        bc.BadgeColumn.refresh = lambda self: None
+        for lab in p.status_col._labels:
+            lab.place_forget()
+        p.tree.yview_moveto(0)
+        r.update()
+        t = steps(p, 120, 3)
+        say(f"Cuộn 3 dòng, tắt nhãn trạng thái: trung bình {sum(t) / len(t) * 1000:.1f} ms")
+        # thu nhỏ cửa sổ: Treeview vẽ ít hàng hơn
+        r.geometry("1100x600+0+0")
+        r.update()
+        t = steps(p, 120, 3)
+        say(f"Cuộn 3 dòng, tắt nhãn, cửa sổ 1100x600: trung bình {sum(t) / len(t) * 1000:.1f} ms")
+        r.geometry("1440x860+0+0")
+        r.update()
+        bc.BadgeColumn.refresh = _timed_refresh
         t = time.perf_counter()
         p.tree.yview_moveto(0.5)
         r.update()
