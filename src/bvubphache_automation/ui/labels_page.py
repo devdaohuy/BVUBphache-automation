@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
 from .. import APP_NAME
-from ..printing.label_rules import plan_label
+from ..printing.label_rules import brand_display, is_vehicle, plan_label
 from ..printing.label_view import label_status, time_text
 from . import theme
 from .orders_pages import _StorePage
@@ -24,7 +24,18 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PREVIEW_DPI = 96  # xem trước trên màn hình: nhỏ hơn 203 dpi của máy in
+PREVIEW_MAX_W = 300  # thu nhỏ ảnh xem trước cho vừa khung bên phải
 DV_LABELS = {"dv": "Dịch vụ", "bhyt": "BHYT", "": "Chưa chọn"}
+
+
+def drug_names(lines) -> str:
+    """Tên thuốc của đơn (bỏ dung môi) cho cột Thuốc khi app không tự dựng được nhãn."""
+    names: list[str] = []
+    for ln in lines:
+        name = brand_display(ln)
+        if name and not is_vehicle(ln) and name not in names:
+            names.append(name)
+    return ", ".join(names)
 
 
 def today() -> datetime:
@@ -51,6 +62,8 @@ class LabelsPage(_StorePage):
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
+        side = Card(body, padding=14)
+        side.pack(side="right", fill="y", padx=(12, 0))  # đóng gói trước bảng để khung bên phải không bị bóp
         table = Card(body, padding=0)
         table.pack(side="left", fill="both", expand=True)
         cols = ("ma_don", "khoa", "ten", "thuoc", "stt", "loai", "trang_thai")
@@ -76,8 +89,6 @@ class LabelsPage(_StorePage):
         for seq in ("<KeyPress>", "<ButtonPress-1>", "<MouseWheel>"):
             self.tree.bind(seq, self.touch, add="+")
 
-        side = Card(body, padding=14)
-        side.pack(side="right", fill="y", padx=(12, 0))
         sb = side.body
         self.sel_title = CardLabel(sb, text="Chọn một đơn", kind="title")
         self.sel_title.pack(anchor="w")
@@ -146,7 +157,8 @@ class LabelsPage(_StorePage):
         for o in orders:
             ma_don = o["ma_don"]
             stt, dv = inputs.get(ma_don, ("", None))
-            plan = plan_label(store.label_lines(ma_don), stt, dv, day)
+            lines = store.label_lines(ma_don)
+            plan = plan_label(lines, stt, dv, day)
             self._plans[ma_don] = plan
             job = jobs.get(ma_don)
             khoa_on = bool(settings and settings.should_auto_print(o["khoa"] or ""))
@@ -159,7 +171,7 @@ class LabelsPage(_StorePage):
                                           cfg.require_dich_vu if cfg else True, printing_on)
             if job is not None and job["printed_at"]:
                 text += f" {time_text(job['printed_at'])}"
-            thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or (plan.reason if not plan.blocked else plan.detail)
+            thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
             loai = "" if dv is None else ("Dịch vụ" if dv else "BHYT")
             self._rows[ma_don] = {"order": o, "job": job, "stt": stt, "dv": dv, "text": text}
             self.tree.insert("", "end", iid=ma_don, values=(ma_don, o["khoa"], o["ten_bn"], thuoc, stt, loai, text),
@@ -238,6 +250,8 @@ class LabelsPage(_StorePage):
             img = render_label(order_label_ops(geo, plan.labels[0]), geo, dpi=PREVIEW_DPI)
             if img is None:
                 raise RuntimeError("không vẽ được")
+            if img.width > PREVIEW_MAX_W:
+                img = img.resize((PREVIEW_MAX_W, round(img.height * PREVIEW_MAX_W / img.width)))
             self._preview_img = ImageTk.PhotoImage(img)
             extra = f"  (+{len(plan.labels) - 1} nhãn nữa)" if len(plan.labels) > 1 else ""
             self.preview.configure(image=self._preview_img, text=extra, compound="top", width=0, height=0)

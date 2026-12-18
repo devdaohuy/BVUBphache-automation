@@ -67,7 +67,7 @@ from bvubphache_automation.settings import SettingsStore
 st = SettingsStore(demo / "data" / "settings.json")
 for k in KHOA:
     st.add_khoa(k)
-    st.set_auto_print(k, k != KHOA[3])
+    st.set_auto_print(k, k != KHOA[1])
 print("web_status:", len(found), "found,", len(missing), "missing")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")
