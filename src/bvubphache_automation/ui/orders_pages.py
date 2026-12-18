@@ -297,6 +297,9 @@ class OrdersPage(_StorePage):
         self.only_issues = tk.BooleanVar(value=False)
         ttk.Checkbutton(row2, text="Chỉ đơn cần xem lại (trường trống, số lượng)", style="Switch.TCheckbutton",
                         variable=self.only_issues, command=self.mark_dirty).pack(side="left")
+        self.only_missing = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row2, text="Chỉ đơn chưa có trên web", style="Switch.TCheckbutton",
+                        variable=self.only_missing, command=self.mark_dirty).pack(side="left", padx=(16, 0))
         self.expand = tk.BooleanVar(value=True)
         ttk.Checkbutton(row2, text="Hiện dòng thuốc", style="Switch.TCheckbutton",
                         variable=self.expand, command=self._toggle_expand).pack(side="left", padx=16)
@@ -375,6 +378,18 @@ class OrdersPage(_StorePage):
         self._line_by_iid: dict[str, object] = {}
         self.detail.show_message("Chọn một đơn để xem đầy đủ thông tin: mỗi dòng thuốc một hàng, mỗi cột Excel một cột.")
 
+    def _status_text(self) -> str:
+        text = super()._status_text()
+        store = self.store
+        if store is None:
+            return text
+        try:
+            web = view.web_status_text(store.get_meta("web_checked_at"), store.get_meta("web_worker"),
+                                       store.get_meta("web_error"))
+        except Exception:  # noqa: BLE001
+            return text
+        return f"{text}   ·   {web}" if text else web
+
     def _on_tree_resize(self, event) -> None:
         if abs(event.width - getattr(self, "_tree_w", 0)) > 8:
             self._tree_w = event.width
@@ -403,6 +418,8 @@ class OrdersPage(_StorePage):
         orders = store.orders(day, khoa, query or None, limit=MAX_ORDERS + 1)
         if self.only_issues.get():
             orders = [o for o in orders if o.issue_lines or o.qty_lines]
+        if self.only_missing.get():
+            orders = [o for o in orders if o.web_found is False]
         cut = len(orders) > MAX_ORDERS
         orders = orders[:MAX_ORDERS]
         lines = store.lines_for(o.order_key for o in orders)

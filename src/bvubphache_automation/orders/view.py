@@ -24,6 +24,9 @@ B_ISSUE: Badge = ("⚠", "", "warn")
 # Đơn có hai dòng thuốc giống hệt nhau, hoặc cùng mã thuốc khác liều (bản 0.7, xem worker/quantity_checks.py).
 B_QTY: Badge = ("⚠", "Số lượng", "error")
 QTY_PREFIX = "Số lượng:"
+# Tra trên app web (bản 0.7.3): đơn đã có / chưa có trên app web. Chưa tra thì không hiện nhãn.
+B_WEB_YES: Badge = ("✓", "Có trên web", "ok")
+B_WEB_NO: Badge = ("✗", "Chưa có trên web", "warn")
 
 
 def badge_text(b: Badge) -> str:
@@ -64,6 +67,8 @@ LEGEND_ITEMS: tuple[tuple[Badge, str], ...] = (
     (B_SENT_TEST, "gửi bản thử"),
     (B_SENT_UNKNOWN, "chưa rõ gửi lên đâu"),
     (B_NOT_SENT, ""),
+    (B_WEB_YES, "app web có đơn này"),
+    (B_WEB_NO, "app web chưa có"),
     (B_WEB_NEW, "web tạo đơn mới"),
     (issue_badge(1), "dòng có trường trống"),
     (B_QTY, "trùng dòng / khác liều"),
@@ -124,6 +129,9 @@ def order_badges(o: OrderSummary) -> list[Badge]:
         parts.append(B_PARTIAL)
     else:
         parts.append(B_SENT_UNKNOWN if o.unknown_worker else sent_badge(o.sent_worker))
+    web = web_badge(o)
+    if web is not None:
+        parts.append(web)
     if o.web_created:
         parts.append(B_WEB_NEW)
     if o.printed_lines:
@@ -133,6 +141,46 @@ def order_badges(o: OrderSummary) -> list[Badge]:
     if o.issue_lines:
         parts.append(issue_badge(o.issue_lines))
     return parts
+
+
+def web_badge(o: OrderSummary) -> Badge | None:
+    if o.web_found is None:
+        return None
+    return B_WEB_YES if o.web_found else B_WEB_NO
+
+
+def web_text(o: OrderSummary) -> tuple[str, str]:
+    """Ô "Trên app web" ở khung chi tiết: (chữ, tông màu)."""
+    if o.web_found is None:
+        return "chưa tra", "off"
+    if not o.web_found:
+        return f"chưa có (tra lúc {clock_text(o.web_checked_at)})", "warn"
+    text = "có"
+    if o.web_trang_thai:
+        text += f" · {o.web_trang_thai}"
+    if o.web_so_lan_in:
+        text += f" · in nhãn {o.web_so_lan_in} lần"
+    return text, "ok"
+
+
+def clock_text(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        return datetime.fromisoformat(iso).strftime("%H:%M")
+    except ValueError:
+        return iso
+
+
+def web_status_text(checked_at: str, worker: str, error: str) -> str:
+    """Dòng trạng thái đầu trang: lần tra app web gần nhất."""
+    where = "app web bản thử" if "staging" in (worker or "").lower() else "app web"
+    err_at, _, _ = (error or "").partition("|")
+    if err_at and (not checked_at or err_at >= checked_at):
+        return f"Không tra được {where} lúc {clock_text(err_at)}, app sẽ tra lại"
+    if checked_at:
+        return f"Tra {where} lúc {clock_text(checked_at)}"
+    return "Chưa tra app web (chỉ tra khi app gửi đơn thật)"
 
 
 def order_status(o: OrderSummary) -> str:
@@ -220,6 +268,7 @@ def order_detail(o: OrderSummary, lines: list[LineRecord]) -> str:
         f"Gửi lên app web: {o.sent_lines}/{o.lines} dòng thuốc"
         + (f", máy chủ {o.sent_worker}" if o.sent_worker else "")
         + (". App web tạo đơn này mới từ lần gửi của app." if o.web_created else "."),
+        f"Trên app web: {web_text(o)[0]}",
         f"In nhãn: {PRINT_NOT_AVAILABLE if not o.printed_lines else f'{o.printed_lines} dòng đã in'}",
         f"App thấy lần đầu {stamp_text(o.first_seen)}, lần cuối {stamp_text(o.last_seen)}.",
     ]
@@ -330,6 +379,7 @@ def order_strip(o: OrderSummary) -> list[tuple[str, str, str]]:
         ("Ngày y lệnh", order_time(o) or EMPTY, "off"),
         ("File", files or EMPTY, "running"),
         ("Gửi app web", sent, sent_tone),
+        ("Trên app web", *web_text(o)),
         ("In nhãn", f"{o.printed_lines} dòng" if o.printed_lines else "chưa có", "ok" if o.printed_lines else "off"),
     ]
     if o.issue_lines:
@@ -343,6 +393,9 @@ def order_note(o: OrderSummary) -> str:
     text = f"App thấy đơn lần đầu {stamp_text(o.first_seen)}, lần cuối {stamp_text(o.last_seen)}."
     if o.web_created:
         text += " App web tạo đơn này mới từ lần gửi của app."
+    if o.web_found is False:
+        text = ("App web chưa có đơn này. Nếu đơn đã gửi rồi mà vẫn chưa có, mở trang Nhật ký xem có lỗi gửi không. "
+                + text)
     if o.qty_lines:
         text = (f"Đơn có {o.qty_lines} dòng có thể sai số lượng trên app web (hai dòng giống hệt nhau, hoặc cùng mã "
                 "thuốc khác liều). App không gửi file có đơn này; sửa trong eHospital rồi xuất lại. ") + text

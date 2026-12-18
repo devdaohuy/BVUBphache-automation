@@ -126,6 +126,11 @@ max_failures_before_alert = 2
 # ghi Nhật ký và nhờ worker báo Telegram. Sửa trên eHospital rồi xuất lại file, app sẽ kiểm tra file mới.
 # false = vẫn gửi, chỉ ghi cảnh báo.
 block_quantity_issues = true
+# Tra trên app web xem đơn nào đã có (nhãn "Có trên web" / "Chưa có trên web" ở trang Danh sách đơn).
+# Chỉ chạy khi mode = "send". Chỉ đọc, không đổi gì trên app web.
+lookup_web = true
+lookup_minutes = 5   # mấy phút tra lại một lần (tra ngay sau khi gửi có đơn mới)
+lookup_days = 3      # tra các đơn của mấy ngày y lệnh gần nhất
 
 # Màn hình bên [[ehos_export.targets]] (theo key) -> loại file trên worker.
 [worker_import.formats]

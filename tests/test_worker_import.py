@@ -595,3 +595,68 @@ def test_same_rows_reexported_are_not_resent(tmp_path):
     wb.save(third)
     feat.run()
     assert len(client.created) == 2
+
+
+class FakeOrderStore:
+    def __init__(self):
+        self.saved = []
+        self.errors = []
+
+    def ma_don_recent(self, days):
+        return ["1000000001", "1000000002"]
+
+    def save_web_status(self, found, missing, worker, now=None):
+        self.saved.append((dict(found), list(missing), worker))
+        return len(found), len(missing)
+
+    def note_web_error(self, text, now=None):
+        self.errors.append(text)
+
+
+class LookupClient(FakeClient):
+    def __init__(self, *a, fail=False, **k):
+        super().__init__(*a, **k)
+        self.lookups = 0
+        self.fail = fail
+
+    def lookup_orders(self, codes):
+        self.lookups += 1
+        if self.fail:
+            raise WorkerError("worker báo lỗi 500: x", 500)
+        return {codes[0]: {"trangThai": "Đợi"}}, codes[1:]
+
+
+def test_send_then_looks_up_orders_on_web(tmp_path):
+    client = LookupClient()
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    store = FakeOrderStore()
+    feat._order_store = store
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().ok
+    assert client.lookups == 1 and store.saved[0][2] == "w.example.dev"
+    feat.run()  # chưa tới 5 phút, không có đơn mới: không tra lại
+    assert client.lookups == 1
+
+
+def test_lookup_failure_does_not_fail_send(tmp_path):
+    client = LookupClient(fail=True)
+    feat, exports = make(tmp_path, client, formats={"yeu_cau": "YEU_CAU_PHA"})
+    store = FakeOrderStore()
+    feat._order_store = store
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    assert feat.run().ok
+    assert store.errors and not store.saved
+
+
+def test_dry_run_and_lookup_off_do_not_look_up(tmp_path):
+    client = LookupClient()
+    feat, exports = make(tmp_path, client, mode="dry_run")
+    feat._order_store = FakeOrderStore()
+    write_export(exports / "YeuCau_20261216_090000.xlsx")
+    feat.run()
+    (tmp_path / "b").mkdir()
+    feat2, exports2 = make(tmp_path / "b", client, lookup_web=False, formats={"yeu_cau": "YEU_CAU_PHA"})
+    feat2._order_store = FakeOrderStore()
+    write_export(exports2 / "YeuCau_20261216_090000.xlsx")
+    feat2.run()
+    assert client.lookups == 0

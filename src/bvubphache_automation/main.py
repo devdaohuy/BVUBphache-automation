@@ -38,16 +38,27 @@ def _show_error(message: str, headless: bool) -> None:
         pass
 
 
-def _start_order_sync(cfg, paths: AppPaths):
-    """Kho danh sách đơn (data/don-pha-che.sqlite3) và luồng đọc file eHospital vào kho.
+def _open_order_store(paths: AppPaths):
+    """Kho danh sách đơn (data/don-pha-che.sqlite3). Lỗi thì app vẫn chạy, trang Danh sách đơn trống."""
+    try:
+        from .orders.store import DB_NAME, OrderStore
+
+        return OrderStore(paths.data_dir / DB_NAME)
+    except Exception:  # noqa: BLE001
+        log.exception("Không mở được kho danh sách đơn, trang Danh sách đơn pha chế sẽ trống")
+        return None
+
+
+def _start_order_sync(cfg, paths: AppPaths, store):
+    """Luồng đọc file eHospital vào kho đơn.
 
     Chạy riêng, không phụ thuộc lịch chạy: app tạm dừng vẫn xem được đơn từ file đã có. Lỗi thì app vẫn chạy.
     """
+    if store is None:
+        return None, None
     try:
         from .orders.ingest import OrderIngestor, OrderSync
-        from .orders.store import DB_NAME, OrderStore
 
-        store = OrderStore(paths.data_dir / DB_NAME)
         ingestor = OrderIngestor(
             store, paths.export_dir, cfg.ehos_export, cfg.worker_import, paths.data_dir / "import-history.jsonl"
         )
@@ -56,8 +67,8 @@ def _start_order_sync(cfg, paths: AppPaths):
         log.info("Danh sách đơn: kho %s, đọc file mới mỗi %d giây", store.path, int(sync.interval))
         return store, sync
     except Exception:  # noqa: BLE001
-        log.exception("Không mở được kho danh sách đơn, trang Danh sách đơn pha chế sẽ trống")
-        return None, None
+        log.exception("Không chạy được luồng đọc file vào danh sách đơn")
+        return store, None
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -116,11 +127,14 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Cấu hình: %s", config_file)
     user_event(INFO, f"App đã mở (phiên bản {__version__})")
     settings = SettingsStore(paths.data_dir / "settings.json")
-    runner = JobRunner(build_features(cfg, paths, settings), StateStore(paths.data_dir / "state.json"))
+    order_store = _open_order_store(paths)
+    runner = JobRunner(
+        build_features(cfg, paths, settings, order_store=order_store), StateStore(paths.data_dir / "state.json")
+    )
     if cfg.app.start_paused:
         runner.pause()
     runner.start()
-    order_store, order_sync = _start_order_sync(cfg, paths)
+    order_store, order_sync = _start_order_sync(cfg, paths, order_store)
 
     try:
         if args.headless:

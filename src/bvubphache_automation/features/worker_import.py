@@ -69,6 +69,7 @@ class WorkerImport(Feature):
         sleep: Callable[[float], None] = time.sleep,
         spec_verified: bool | None = None,
         on_khoa: Callable[[Iterable[str]], Any] | None = None,
+        order_store: Any = None,
     ):
         super().__init__(Schedule.from_config(cfg.schedule), cfg.enabled, cfg.max_failures_before_alert)
         self.cfg = cfg
@@ -86,6 +87,9 @@ class WorkerImport(Feature):
         self._current: dict = {}
         self._on_khoa = on_khoa  # nhận tên khoa trong file vừa đọc (cho trang Cài đặt)
         self._acted = False  # lượt này có đọc / gửi file nào không (để không ghi log mỗi phút khi rảnh)
+        self._order_store = order_store  # kho đơn của app (orders.store.OrderStore), để tra đơn trên app web
+        self._web_lookup = None
+        self._new_orders_sent = 0
 
     # ------------------------------------------------------------------ chạy
     def run(self) -> FeatureResult:
@@ -133,6 +137,8 @@ class WorkerImport(Feature):
                 self._current = {}
 
         self._cleanup_sent()
+        if client is not None:
+            self._lookup_web(client)
         prefix = "Chạy thử. " if not sending else ""
         parts = [f"{names[k]}: {r.message}" for k, r in results.items()]
         result = FeatureResult(
@@ -184,6 +190,24 @@ class WorkerImport(Feature):
         if not self._agent_key():
             return f"chưa có agent key (file {self.cfg.agent_key_file} hoặc biến BVUB_AGENT_KEY)"
         return ""
+
+    def _lookup_web(self, client: WorkerClient) -> None:
+        """Tra trên app web xem đơn nào đã có (cho nhãn ở trang Danh sách đơn). Lỗi không làm hỏng lượt gửi."""
+        if not self.cfg.lookup_web or self._order_store is None:
+            return
+        try:
+            if self._web_lookup is None:
+                from ..orders.web_lookup import WebLookup
+
+                self._web_lookup = WebLookup(
+                    self._order_store, urlparse(self.cfg.base_url).netloc,
+                    minutes=self.cfg.lookup_minutes, days=self.cfg.lookup_days, now=self._now,
+                )
+            self._web_lookup.run(client, force=self._new_orders_sent > 0)
+        except Exception:  # noqa: BLE001
+            log.exception("Tra đơn trên app web bị lỗi")
+        finally:
+            self._new_orders_sent = 0
 
     def _target(self, key: str) -> ExportTarget | None:
         return next((t for t in self.export_cfg.targets if t.key == key), None)
@@ -411,6 +435,7 @@ class WorkerImport(Feature):
                 )
                 self._record(target, pending, status="xong", summary=summary, new_ma_don=new_ma_don)
                 self._finish(target, pending)
+                self._new_orders_sent += len(new_ma_don)
                 self._last_summary = _describe_plain(summary, len(new_ma_don))
                 warnings = _worker_warnings(result, summary)
                 if warnings:
