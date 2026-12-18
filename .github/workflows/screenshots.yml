@@ -1,8 +1,11 @@
 name: Chụp ảnh giao diện (Windows)
 
-# Bấm chạy tay trên nhánh cần duyệt: tạo dữ liệu giả, mở app từ mã nguồn trên Windows, chụp các trang.
-# Ảnh nằm trong mục Artifacts của lần chạy (giữ 7 ngày). Không dùng dữ liệu thật, không gửi gì đi đâu.
+# Chạy khi đẩy nhánh feature/* (hoặc bấm chạy tay): tạo dữ liệu giả, mở app từ mã nguồn trên Windows,
+# chụp các trang. Ảnh nằm trong mục Artifacts của lần chạy (giữ 7 ngày). Không dùng dữ liệu thật, không gửi gì.
 on:
+  push:
+    branches: ["feature/**"]
+    paths: ["src/**", "tools/screenshots/**", ".github/workflows/screenshots.yml", "requirements.txt"]
   workflow_dispatch:
 
 permissions:
