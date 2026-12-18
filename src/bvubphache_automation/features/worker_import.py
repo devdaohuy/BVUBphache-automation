@@ -244,6 +244,22 @@ class WorkerImport(Feature):
             kich_thuoc=path.stat().st_size,
             giay=round(time.monotonic() - read_started, 2),
         )
+        if sending and parsed.content_hash and parsed.content_hash == st.get("last_content_hash"):
+            # Cùng dữ liệu với file đã gửi lần trước. Mỗi lần eHospital xuất lại, phần đầu báo cáo
+            # (giờ in) đổi nên dấu vân tay file khác, nhưng các dòng thuốc y hệt: không gửi lại,
+            # đỡ tốn đường truyền (bản 0.7.0 gửi lại file Đã pha mỗi 5 phút trên Q9BH1).
+            self._event("khong_doi", "info", dong=len(parsed.rows), content_hash=parsed.content_hash[:12])
+            self.state.update(
+                target.key,
+                last_fingerprint=fingerprint,
+                last_sent_mtime=max(path.stat().st_mtime, float(st.get("last_sent_mtime") or 0)),
+            )
+            self._move_sent(path)
+            return FileResult(
+                True,
+                f"{path.name} giống dữ liệu đã gửi, không gửi lại",
+                summary=f"{target.name}: không có dòng mới",
+            )
         issues = quantity_checks.find_issues(parsed.rows, parsed.duplicate_rows)
         if issues:
             # Chỉ số đếm và số dòng Excel; không ghi mã đơn hay tên bệnh nhân.
@@ -443,6 +459,8 @@ class WorkerImport(Feature):
 
     def _finish(self, target: ExportTarget, pending: dict) -> None:
         update = {"pending_job": None, "last_fingerprint": pending["fingerprint"]}
+        if pending.get("content_hash"):
+            update["last_content_hash"] = pending["content_hash"]
         mtime = pending.get("mtime")
         if mtime is None:  # job gửi từ bản cũ chưa ghi mtime
             try:

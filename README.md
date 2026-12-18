@@ -161,7 +161,7 @@ thuốc, cùng số lô mà khác liều, thì không gửi file, ghi Nhật ký
 
 Nhật ký gửi: `data/import-history.jsonl` (mỗi file một dòng: kết quả, mã đơn mới) và
 `data/worker-upload-log.jsonl` (từng bước: `doc_file`, `gui`, `worker_nhan`, `xong`, `trung_file`, `con_xu_ly`,
-`worker_bao_loi`, `worker_canh_bao`, `kiem_tra_so_luong`, `bao_telegram`, `loi_goi_worker`, `loi_doc_file`, `chua_cau_hinh`, `ket_qua_luot`; trường `muc` là
+`worker_bao_loi`, `worker_canh_bao`, `khong_doi`, `kiem_tra_so_luong`, `bao_telegram`, `loi_goi_worker`, `loi_doc_file`, `chua_cau_hinh`, `ket_qua_luot`; trường `muc` là
 `info` / `canh_bao` / `loi`, dùng để chọn việc báo Telegram). Không có agent key hay thông tin bệnh nhân.
 
 ## Cấu trúc mã nguồn
