@@ -155,9 +155,13 @@ App đọc file y như trang Nhập liệu Excel (`worker/fe_parser.py`, chép t
 nên file app gửi và file DS import tay có cùng khóa, worker không tạo trùng. Đặc tả và API ở
 `docs/automation-import/README.md`. Trang web đổi cách đọc thì sửa bản tham chiếu, sinh lại vector, rồi chép lại.
 
+Trước khi gửi (từ bản 0.7) app kiểm tra số lượng: trong một đơn có hai dòng thuốc giống hệt nhau, hoặc cùng mã
+thuốc, cùng số lô mà khác liều, thì không gửi file, ghi Nhật ký và nhờ worker báo Telegram. Tắt bằng
+`block_quantity_issues = false`. App cũng không gửi file cũ hơn file đã gửi gần nhất.
+
 Nhật ký gửi: `data/import-history.jsonl` (mỗi file một dòng: kết quả, mã đơn mới) và
 `data/worker-upload-log.jsonl` (từng bước: `doc_file`, `gui`, `worker_nhan`, `xong`, `trung_file`, `con_xu_ly`,
-`worker_bao_loi`, `loi_goi_worker`, `loi_doc_file`, `chua_cau_hinh`, `ket_qua_luot`; trường `muc` là
+`worker_bao_loi`, `worker_canh_bao`, `kiem_tra_so_luong`, `bao_telegram`, `loi_goi_worker`, `loi_doc_file`, `chua_cau_hinh`, `ket_qua_luot`; trường `muc` là
 `info` / `canh_bao` / `loi`, dùng để chọn việc báo Telegram). Không có agent key hay thông tin bệnh nhân.
 
 ## Cấu trúc mã nguồn

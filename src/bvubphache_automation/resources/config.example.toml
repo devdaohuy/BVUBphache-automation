@@ -122,6 +122,10 @@ request_timeout_seconds = 30
 poll_timeout_seconds = 90
 keep_days = 30
 max_failures_before_alert = 2
+# true = file có hai dòng thuốc giống hệt nhau, hoặc cùng mã thuốc khác liều trong cùng một đơn thì KHÔNG gửi:
+# ghi Nhật ký và nhờ worker báo Telegram. Sửa trên eHospital rồi xuất lại file, app sẽ kiểm tra file mới.
+# false = vẫn gửi, chỉ ghi cảnh báo.
+block_quantity_issues = true
 
 # Màn hình bên [[ehos_export.targets]] (theo key) -> loại file trên worker.
 [worker_import.formats]

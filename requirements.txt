@@ -2,3 +2,4 @@
 pywinauto>=0.6.8; sys_platform == "win32"
 openpyxl>=3.1  # đọc file Excel eHospital trước khi gửi lên worker
 sv-ttk>=2.6  # giao diện Sun Valley kiểu Windows 11 (giấy phép MIT)
+pillow>=10.1  # vẽ nhãn trạng thái có màu trong bảng (giấy phép HPND, miễn phí)

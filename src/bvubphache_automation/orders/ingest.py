@@ -26,7 +26,8 @@ from typing import Callable
 from ..config import EhosExportSection, WorkerImportSection
 from ..fileutils import content_fingerprint
 from ..userlog import ERROR, OK, WARN, user_event
-from . import excel
+from ..worker import quantity_checks
+from . import excel, view
 from .store import OrderStore
 
 log = logging.getLogger(__name__)
@@ -219,6 +220,12 @@ class OrderIngestor:
             return
 
         issues = {int(r["rawIndex"]): excel.row_issues(r) for r in data.rows}
+        # Chỗ có thể sai số lượng (bản 0.7): gắn vào dòng còn giữ để trang Danh sách đơn hiện "⚠ Số lượng".
+        for q in quantity_checks.find_issues(data.rows, data.duplicate_rows):
+            text = view.quantity_issue_text(q.kind, q.raw_indexes, q.detail)
+            for idx in q.raw_indexes:
+                if idx in issues:
+                    issues[idx].append(text)
         file_id = self.store.add_file(
             fp, c.path.name, "da_doc", fmt=data.format, target=c.target, path=ident, file_time=_ts(c.mtime),
             rows=len(data.rows), invalid_rows=len(data.invalid_rows), now=self._now(),
@@ -260,7 +267,12 @@ class OrderIngestor:
             log.debug("Danh sách đơn: %s có cột trang web không dùng (vẫn lưu để xem): %s",
                       c.path.name, ", ".join(data.unused_columns))
 
-        parts = [f"{n} dòng {item}" for item, n in counter.most_common()]
+        qty_spots = sum(1 for item in counter if item.startswith(view.QTY_PREFIX))
+        parts = []
+        if qty_spots:
+            parts.append(f"{qty_spots} chỗ có thể sai số lượng khi gửi app web (hai dòng thuốc giống hệt nhau, "
+                         "hoặc cùng mã thuốc khác liều)")
+        parts += [f"{n} dòng {item}" for item, n in counter.most_common() if not item.startswith(view.QTY_PREFIX)]
         invalid = Counter(b["reason"] for b in invalid_rows)
         parts += [f"{n} dòng bị bỏ vì {reason.lower()}" for reason, n in invalid.most_common()]
         missing_key = f"{c.fmt}:" + ",".join(data.missing_columns)
@@ -268,12 +280,12 @@ class OrderIngestor:
             parts.insert(0, "file thiếu cột " + ", ".join(data.missing_columns))
             self.store.set_meta("missing_columns_reported", missing_key)
         if parts:
-            user_event(
-                WARN,
-                f"Danh sách đơn ({c.target_name}, {c.path.name}): " + "; ".join(parts),
-                advice="Các trường này hiển thị trống trên trang Danh sách đơn pha chế. Xem lại trên eHospital nếu cần; "
-                "số dòng Excel cụ thể ở trang Kỹ thuật.",
-            )
+            advice = ("Các trường này hiển thị trống trên trang Danh sách đơn pha chế. Xem lại trên eHospital nếu cần; "
+                      "số dòng Excel cụ thể ở trang Kỹ thuật.")
+            if qty_spots:
+                advice = ("Mở trang Danh sách đơn pha chế, bật \"Chỉ đơn cần xem lại\", đơn có nhãn ⚠ Số lượng là đơn "
+                          "cần sửa trong eHospital rồi xuất lại. " + advice)
+            user_event(WARN, f"Danh sách đơn ({c.target_name}, {c.path.name}): " + "; ".join(parts), advice=advice)
         elif new_orders:
             user_event(OK, f"Danh sách đơn: thêm {new_orders} đơn mới từ file {c.target_name}")
 

@@ -7,34 +7,67 @@ from datetime import datetime
 from ..worker.fe_parser import js_num_str
 from .store import DrugSummary, LineRecord, OrderSummary
 
-# Biểu tượng trạng thái (ký tự Unicode có sẵn trong phông Windows).
-ICON_YC = "✓ YC"
-ICON_DP = "✓ ĐP"
-ICON_SENT = "☁ Gửi"
-ICON_SENT_TEST = "☁ Thử"
-ICON_SENT_UNKNOWN = "☁ Gửi?"
-ICON_PARTIAL = "◐ Gửi"
-ICON_NOT_SENT = "○ Chưa gửi"
-ICON_WEB_NEW = "★ Mới"
-ICON_PRINTED = "⎙ In"
-ICON_ISSUE = "⚠"
+# Nhãn trạng thái: (ký hiệu, chữ, tông màu). Bảng vẽ mỗi nhãn thành ô màu (ui/badges.py) giống dòng chú thích,
+# vì ttk.Treeview không tô màu riêng từng chữ trong một ô (bản 0.6 hiện ký hiệu màu đen).
+Badge = tuple[str, str, str]
+B_YC: Badge = ("✓", "YC", "running")
+B_DP: Badge = ("✓", "ĐP", "ok")
+B_SENT: Badge = ("☁", "Gửi", "ok")
+B_SENT_TEST: Badge = ("☁", "Thử", "warn")
+# Bản app trước 0.5 không ghi gửi lên web nào (web thật hay bản thử), chỉ biết là đã gửi.
+B_SENT_UNKNOWN: Badge = ("☁", "Đã gửi", "off")
+B_PARTIAL: Badge = ("◐", "Gửi một phần", "warn")
+B_NOT_SENT: Badge = ("○", "Chưa gửi", "off")
+B_WEB_NEW: Badge = ("★", "Mới", "running")
+B_PRINTED: Badge = ("⎙", "In", "ok")
+B_ISSUE: Badge = ("⚠", "", "warn")
+# Đơn có hai dòng thuốc giống hệt nhau, hoặc cùng mã thuốc khác liều (bản 0.7, xem worker/quantity_checks.py).
+B_QTY: Badge = ("⚠", "Số lượng", "error")
+QTY_PREFIX = "Số lượng:"
+
+
+def badge_text(b: Badge) -> str:
+    return f"{b[0]} {b[1]}".strip()
+
+
+def badges_text(badges: list[Badge]) -> str:
+    return "  ".join(badge_text(b) for b in badges)
+
+
+def issue_badge(n: int) -> Badge:
+    return (B_ISSUE[0], str(n), B_ISSUE[2])
+
+
+ICON_YC = badge_text(B_YC)
+ICON_DP = badge_text(B_DP)
+ICON_SENT = badge_text(B_SENT)
+ICON_SENT_TEST = badge_text(B_SENT_TEST)
+ICON_SENT_UNKNOWN = badge_text(B_SENT_UNKNOWN)
+ICON_PARTIAL = badge_text(B_PARTIAL)
+ICON_NOT_SENT = badge_text(B_NOT_SENT)
+ICON_WEB_NEW = badge_text(B_WEB_NEW)
+ICON_PRINTED = badge_text(B_PRINTED)
+ICON_ISSUE = B_ISSUE[0]
 
 LEGEND = (
     f"{ICON_YC}: có trong file Yêu cầu pha    {ICON_DP}: có trong file Đã pha    "
-    f"{ICON_SENT}: đã gửi lên app web    {ICON_SENT_TEST}: gửi lên bản thử (staging)    {ICON_NOT_SENT}    "
+    f"{ICON_SENT}: đã gửi lên app web    {ICON_SENT_TEST}: gửi lên bản thử (staging)    "
+    f"{ICON_SENT_UNKNOWN}: đã gửi, bản app cũ không ghi gửi lên đâu    {ICON_NOT_SENT}    "
     f"{ICON_WEB_NEW}: app web tạo đơn mới từ lần gửi của app    {ICON_ISSUE}: có trường trống    "
     f"{ICON_PRINTED}: đã in nhãn (chưa có, app chưa in nhãn theo đơn)"
 )
-# Chú thích ngắn, xếp trên một hàng: (ký hiệu, nghĩa, tông màu)
-LEGEND_ITEMS = (
-    (ICON_YC, "Yêu cầu pha", "running"),
-    (ICON_DP, "Đã pha", "ok"),
-    (ICON_SENT, "đã gửi app web", "ok"),
-    (ICON_SENT_TEST, "gửi bản thử", "warn"),
-    (ICON_NOT_SENT, "", "off"),
-    (ICON_WEB_NEW, "web tạo đơn mới", "running"),
-    (ICON_ISSUE, "có trường trống", "warn"),
-    (ICON_PRINTED, "đã in nhãn (chưa có)", "off"),
+# Chú thích ngắn, xếp trên một hàng: (nhãn, nghĩa). Màu lấy từ chính nhãn nên luôn khớp với bảng.
+LEGEND_ITEMS: tuple[tuple[Badge, str], ...] = (
+    (B_YC, "Yêu cầu pha"),
+    (B_DP, "Đã pha"),
+    (B_SENT, "đã gửi web"),
+    (B_SENT_TEST, "gửi bản thử"),
+    (B_SENT_UNKNOWN, "chưa rõ gửi lên đâu"),
+    (B_NOT_SENT, ""),
+    (B_WEB_NEW, "web tạo đơn mới"),
+    (issue_badge(1), "dòng có trường trống"),
+    (B_QTY, "trùng dòng / khác liều"),
+    (B_PRINTED, "đã in nhãn (chưa có)"),
 )
 PRINT_NOT_AVAILABLE = "Chưa có: app chưa in nhãn theo đơn (in tự động là giai đoạn 4). Nhãn hiện vẫn in trên app web."
 
@@ -69,31 +102,41 @@ def stamp_text(iso: str | None) -> str:
         return iso
 
 
-def sent_icon(worker: str | None) -> str:
+def sent_badge(worker: str | None) -> Badge:
     if worker is None or worker == "":
-        return ICON_SENT_UNKNOWN
-    return ICON_SENT_TEST if "staging" in worker.lower() else ICON_SENT
+        return B_SENT_UNKNOWN
+    return B_SENT_TEST if "staging" in worker.lower() else B_SENT
+
+
+def sent_icon(worker: str | None) -> str:
+    return badge_text(sent_badge(worker))
+
+
+def order_badges(o: OrderSummary) -> list[Badge]:
+    parts: list[Badge] = []
+    if o.yc_lines:
+        parts.append(B_YC)
+    if o.dp_lines:
+        parts.append(B_DP)
+    if o.sent_lines == 0:
+        parts.append(B_NOT_SENT)
+    elif o.sent_lines < o.lines:
+        parts.append(B_PARTIAL)
+    else:
+        parts.append(B_SENT_UNKNOWN if o.unknown_worker else sent_badge(o.sent_worker))
+    if o.web_created:
+        parts.append(B_WEB_NEW)
+    if o.printed_lines:
+        parts.append(B_PRINTED)
+    if o.qty_lines:
+        parts.append(B_QTY)
+    if o.issue_lines:
+        parts.append(issue_badge(o.issue_lines))
+    return parts
 
 
 def order_status(o: OrderSummary) -> str:
-    parts = []
-    if o.yc_lines:
-        parts.append(ICON_YC)
-    if o.dp_lines:
-        parts.append(ICON_DP)
-    if o.sent_lines == 0:
-        parts.append(ICON_NOT_SENT)
-    elif o.sent_lines < o.lines:
-        parts.append(ICON_PARTIAL)
-    else:
-        parts.append(ICON_SENT_UNKNOWN if o.unknown_worker else sent_icon(o.sent_worker))
-    if o.web_created:
-        parts.append(ICON_WEB_NEW)
-    if o.printed_lines:
-        parts.append(ICON_PRINTED)
-    if o.issue_lines:
-        parts.append(f"{ICON_ISSUE} {o.issue_lines}")
-    return "  ".join(parts)
+    return badges_text(order_badges(o))
 
 
 def order_time(o: OrderSummary) -> str:
@@ -121,17 +164,33 @@ def line_text(line: LineRecord) -> str:
     return "  ·  ".join(parts)
 
 
-def line_status(line: LineRecord) -> str:
-    parts = []
-    if line.sent_at:
-        parts.append(sent_icon(line.sent_worker))
-    else:
-        parts.append(ICON_NOT_SENT)
-    if line.printed_at:
-        parts.append(ICON_PRINTED)
-    if line.issues:
-        parts.append(f"{ICON_ISSUE} {len(line.issues)}")
-    return "  ".join(parts)
+def line_badges(line: LineRecord, order: OrderSummary | None = None) -> list[Badge]:
+    """Nhãn của một dòng thuốc. Khi biết đơn của nó: chỉ hiện chuyện gửi nếu dòng này khác cả đơn
+    (đơn gửi một phần), để bảng không lặp "đã gửi" ở mọi dòng thuốc."""
+    parts: list[Badge] = []
+    partial = order is None or 0 < order.sent_lines < order.lines
+    if partial:
+        parts.append(sent_badge(line.sent_worker) if line.sent_at else B_NOT_SENT)
+    if line.printed_at and (order is None or order.printed_lines < order.lines):
+        parts.append(B_PRINTED)
+    qty = [i for i in line.issues if i.startswith(QTY_PREFIX)]
+    if qty:
+        parts.append(B_QTY)
+    if len(line.issues) > len(qty):
+        parts.append(issue_badge(len(line.issues) - len(qty)))
+    return parts
+
+
+def quantity_issue_text(kind: str, raw_indexes: list[int], detail: str) -> str:
+    """Lời ghi vào cột "Trường trống / lỗi" của dòng thuốc (chỉ trên màn hình máy này)."""
+    rows = ", ".join(str(n) for n in raw_indexes)
+    if kind == "dong_giong_het":
+        return f"{QTY_PREFIX} {len(raw_indexes)} dòng giống hệt nhau (dòng Excel {rows}), app web chỉ giữ 1 dòng; {detail}"
+    return f"{QTY_PREFIX} cùng mã thuốc khác liều trong đơn (dòng Excel {rows}); {detail}"
+
+
+def line_status(line: LineRecord, order: OrderSummary | None = None) -> str:
+    return badges_text(line_badges(line, order))
 
 
 def line_source(line: LineRecord) -> str:
@@ -275,6 +334,8 @@ def order_strip(o: OrderSummary) -> list[tuple[str, str, str]]:
     ]
     if o.issue_lines:
         items.append(("Trường trống", f"{o.issue_lines} dòng", "warn"))
+    if o.qty_lines:
+        items.append(("Số lượng", f"{o.qty_lines} dòng cần xem", "error"))
     return items
 
 
@@ -282,10 +343,16 @@ def order_note(o: OrderSummary) -> str:
     text = f"App thấy đơn lần đầu {stamp_text(o.first_seen)}, lần cuối {stamp_text(o.last_seen)}."
     if o.web_created:
         text += " App web tạo đơn này mới từ lần gửi của app."
+    if o.qty_lines:
+        text = (f"Đơn có {o.qty_lines} dòng có thể sai số lượng trên app web (hai dòng giống hệt nhau, hoặc cùng mã "
+                "thuốc khác liều). App không gửi file có đơn này; sửa trong eHospital rồi xuất lại. ") + text
     return text
 
 
 def line_note(line: LineRecord) -> str:
+    qty = [str(i)[len(QTY_PREFIX):].strip() for i in line.issues if str(i).startswith(QTY_PREFIX)]
+    if qty:
+        return "Số lượng: " + "; ".join(qty) + "."
     return (
         f"{_sent_sentence(line.sent_at, line.sent_worker, line.sent_job_id)}  File gần nhất: {line.file_name or '(không rõ)'}, "
         f"thấy trong {line.seen_count} file, lần đầu {stamp_text(line.first_seen)}."

@@ -14,6 +14,9 @@ from typing import TYPE_CHECKING
 from ..orders import view
 from ..orders.store import DrugSummary, OrderSummary
 from . import theme
+from .badges import BadgePainter
+from .badge_column import BadgeColumn
+from .theme import ROW_HEIGHT
 from .pages import Page
 from .widgets import Card, CardLabel, Chip
 
@@ -150,6 +153,9 @@ class DetailPane(tk.Frame):
         chips = self._chips
         if not chips:
             return
+        # Ô mới tạo chưa được tính kích thước thì reqwidth sai và các ô đè lên nhau: tính xong rồi mới xếp.
+        for chip in chips:
+            chip.update_idletasks()
         width = max(self.strip.winfo_width(), self.winfo_width() - 24, 400)
         x = row = 0
         for chip in chips:
@@ -252,18 +258,32 @@ class OrdersPage(_StorePage):
         row2 = ttk.Frame(bar_card.body, style="Panel.TFrame")
         row2.pack(fill="x", pady=(8, 0))
         self.only_issues = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row2, text="Chỉ đơn có trường trống", style="Switch.TCheckbutton",
+        ttk.Checkbutton(row2, text="Chỉ đơn cần xem lại (trường trống, số lượng)", style="Switch.TCheckbutton",
                         variable=self.only_issues, command=self.mark_dirty).pack(side="left")
         self.expand = tk.BooleanVar(value=True)
         ttk.Checkbutton(row2, text="Hiện dòng thuốc", style="Switch.TCheckbutton",
                         variable=self.expand, command=self._toggle_expand).pack(side="left", padx=16)
         self.count = CardLabel(row2, text="", kind="body")
         self.count.pack(side="right")
-        legend = tk.Frame(bar_card.body, bg=theme.CARD)
-        legend.pack(anchor="w", fill="x", pady=(8, 0))
-        for icon, meaning, tone in view.LEGEND_ITEMS:
-            fg, bg = theme.TONES[tone]
-            tk.Label(legend, text=icon, font=self.fonts.small, fg=fg, bg=bg, padx=6, pady=1).pack(side="left")
+        # Nhãn màu vẽ thành ảnh (ttk.Treeview không tô màu riêng từng chữ, bản 0.6 hiện ký hiệu màu đen).
+        self.badges = BadgePainter(self, self.fonts.small, ROW_HEIGHT)
+        legend_box = tk.Frame(bar_card.body, bg=theme.CARD)
+        legend_box.pack(anchor="w", fill="x", pady=(8, 0))
+        self._legend_images = []
+        per_row = (len(view.LEGEND_ITEMS) + 1) // 2  # hai hàng, khỏi bị cắt khi cửa sổ hẹp
+        legend = None
+        for i, (badge, meaning) in enumerate(view.LEGEND_ITEMS):
+            if i % per_row == 0:
+                legend = tk.Frame(legend_box, bg=theme.CARD)
+                legend.pack(anchor="w", pady=(0 if i == 0 else 4, 0))
+            img = self.badges.image([badge])
+            if img is not None:
+                self._legend_images.append(img)
+                tk.Label(legend, image=img, bg=theme.CARD, bd=0).pack(side="left")
+            else:
+                fg, bg = theme.TONES[badge[2]]
+                tk.Label(legend, text=view.badge_text(badge), font=self.fonts.small, fg=fg, bg=bg,
+                         padx=6, pady=1).pack(side="left")
             if meaning:
                 CardLabel(legend, text=meaning, kind="muted").pack(side="left", padx=(4, 12))
             else:
@@ -272,22 +292,26 @@ class OrdersPage(_StorePage):
         panes = ttk.Panedwindow(self, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(12, 0))
         table = Card(panes, padding=0)
-        cols = ("ten", "ma", "trang_thai", "khoa", "ngay", "ma_duoc")
+        cols = ("ma_don", "ten", "ma", "khoa", "ngay", "ma_duoc", "trang_thai")
         self.tree = ttk.Treeview(table.body, columns=cols, show="tree headings", selectmode="browse")
-        self.tree.heading("#0", text="Mã đơn / nguồn", anchor="w")
-        self.tree.column("#0", width=160, stretch=False, anchor="w")
+        # Cột đầu (#0) chỉ còn mũi tên mở / đóng đơn. Nhãn trạng thái có màu nằm ở cột cuối bên phải
+        # (anh Huy muốn trạng thái bên phải), vẽ đè bằng BadgeColumn vì Treeview chỉ đặt ảnh được ở cột #0.
+        self.tree.heading("#0", text="", anchor="w")
+        self.tree.column("#0", width=34, stretch=False, anchor="w", minwidth=34)
         # Mỗi giá trị một ô riêng, không gộp chữ, không xuống dòng (bản 0.6).
         # Hàng đơn (đậm) dùng chữ trước dấu "/", hàng thuốc bên dưới dùng chữ sau dấu "/".
         for col, text, width, stretch in (
-            ("ten", "Bệnh nhân  /  Thuốc", 230, True),
-            ("ma", "Mã BN  /  Số lượng", 125, False),
-            ("trang_thai", "Trạng thái", 200, False),
-            ("khoa", "Khoa  /  Hoạt chất - hàm lượng", 230, True),
-            ("ngay", "Ngày y lệnh  /  Lô · Hạn dùng", 200, False),
-            ("ma_duoc", "Mã dược", 80, False),
+            ("ma_don", "Mã đơn  /  Nguồn", 130, False),
+            ("ten", "Bệnh nhân  /  Thuốc", 160, True),
+            ("ma", "Mã BN  /  Số lượng", 118, False),
+            ("khoa", "Khoa  /  Hoạt chất - hàm lượng", 160, True),
+            ("ngay", "Ngày y lệnh  /  Lô · Hạn dùng", 172, False),
+            ("ma_duoc", "Mã dược", 70, False),
+            ("trang_thai", "Trạng thái", 250, False),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=60)
+            # cột chữ dài không co dưới 150 px (khỏi cắt tên); hẹp quá thì dùng thanh cuộn ngang
+            self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=150 if stretch else 60)
         fonts = self.fonts
         self.tree.tag_configure("order", background=theme.ROW_ORDER, font=fonts.body_bold)
         self.tree.tag_configure("order_issue", background=theme.ROW_WARN, font=fonts.body_bold,
@@ -302,6 +326,9 @@ class OrdersPage(_StorePage):
         xs.pack(side="bottom", fill="x")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
+        self._row_images: dict[str, object] = {}
+        self.status_col = BadgeColumn(self.tree, "trang_thai", self._row_images.get)
+        self.tree.bind("<Configure>", self._on_tree_resize, add="+")
         panes.add(table, weight=3)
 
         self.detail = DetailPane(panes, self.fonts)
@@ -311,9 +338,26 @@ class OrdersPage(_StorePage):
         self._line_by_iid: dict[str, object] = {}
         self.detail.show_message("Chọn một đơn để xem đầy đủ thông tin: mỗi dòng thuốc một hàng, mỗi cột Excel một cột.")
 
+    def _on_tree_resize(self, event) -> None:
+        if abs(event.width - getattr(self, "_tree_w", 0)) > 8:
+            self._tree_w = event.width
+            self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Chia phần trống cho hai cột chữ dài (tên, khoa) để cột Trạng thái bên phải luôn thấy được."""
+        width = self.tree.winfo_width()
+        if width < 300:
+            return
+        fixed = sum(int(self.tree.column(c, "width")) for c in ("#0", "ma_don", "ma", "ngay", "ma_duoc", "trang_thai"))
+        each = max(150, (width - fixed - 4) // 2)
+        self.tree.column("ten", width=each)
+        self.tree.column("khoa", width=each)
+        self.status_col.schedule()
+
     def _toggle_expand(self) -> None:
         for iid in self.tree.get_children():
             self.tree.item(iid, open=self.expand.get())
+        self.status_col.schedule()
 
     def reload(self) -> None:
         store = self.store
@@ -321,7 +365,7 @@ class OrdersPage(_StorePage):
         day, khoa, query = self.filters.values()
         orders = store.orders(day, khoa, query or None, limit=MAX_ORDERS + 1)
         if self.only_issues.get():
-            orders = [o for o in orders if o.issue_lines]
+            orders = [o for o in orders if o.issue_lines or o.qty_lines]
         cut = len(orders) > MAX_ORDERS
         orders = orders[:MAX_ORDERS]
         lines = store.lines_for(o.order_key for o in orders)
@@ -333,13 +377,21 @@ class OrdersPage(_StorePage):
         self._orders = {o.order_key: o for o in orders}
         self._lines = lines
         self._line_by_iid.clear()
+        self._row_images.clear()
         open_rows = self.expand.get()
+        widest = 0
         for o in orders:
             iid = f"o:{o.order_key}"
+            badges = view.order_badges(o)
+            img = self.badges.image(badges)
+            widest = max(widest, img.width() if img else 0)
+            if img:
+                self._row_images[iid] = img
             self.tree.insert(
-                "", "end", iid=iid, text=f"▸ {o.ma_don or '(không có mã đơn)'}", open=open_rows,
-                values=(o.ten_bn, o.ma_bn, view.order_status(o), o.khoa, view.order_time(o), ""),
-                tags=("order_issue",) if o.issue_lines else ("order",),
+                "", "end", iid=iid, text="", open=open_rows,
+                values=(o.ma_don or "(không có mã đơn)", o.ten_bn, o.ma_bn, o.khoa, view.order_time(o), "",
+                        "" if img else view.badges_text(badges)),
+                tags=("order_issue",) if (o.issue_lines or o.qty_lines) else ("order",),
             )
             for n, line in enumerate(lines.get(o.order_key, [])):
                 liid = f"l:{line.id}"
@@ -348,11 +400,21 @@ class OrdersPage(_StorePage):
                 tags = ["issue"] if line.issues else ["line"]
                 if n % 2:
                     tags.append("line_alt")
+                lbadges = view.line_badges(line, o)
+                limg = self.badges.image(lbadges)
+                widest = max(widest, limg.width() if limg else 0)
+                if limg:
+                    self._row_images[liid] = limg
                 self.tree.insert(
-                    iid, "end", iid=liid, text=f"   {view.line_source(line)}",
-                    values=(c["ten"], c["sl"], view.line_status(line), c["hc"], c["lo"], c["ma_duoc"]),
+                    iid, "end", iid=liid, text="",
+                    values=(view.line_source(line), c["ten"], c["sl"], c["hc"], c["lo"], c["ma_duoc"],
+                            "" if limg else view.badges_text(lbadges)),
                     tags=tags,
                 )
+        if widest:
+            # cột Trạng thái đủ rộng cho nhãn dài nhất
+            self.tree.column("trang_thai", width=max(120, widest + 14))
+            self._fit_columns()
         n_lines = sum(len(v) for v in lines.values())
         stats = store.stats()
         text = f"{len(orders)} đơn, {n_lines} dòng thuốc"
@@ -360,6 +422,7 @@ class OrdersPage(_StorePage):
             text += f" (chỉ hiện {MAX_ORDERS} đơn đầu, lọc theo ngày để xem hết)"
         text += f"   ·   cả kho: {stats['orders']} đơn từ {stats['files']} file"
         self.count.configure(text=text)
+        self.status_col.schedule()
         if keep and self.tree.exists(keep):
             self.tree.selection_set(keep)
             self.tree.see(keep)

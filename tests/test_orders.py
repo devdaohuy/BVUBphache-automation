@@ -302,3 +302,45 @@ def test_worker_import_history_records_worker_host(tmp_path):
     feature.run()
     entry = json.loads((tmp_path / "data" / "import-history.jsonl").read_text("utf-8").splitlines()[0])
     assert entry["worker"] == "w.example.dev"
+
+
+def test_quantity_issues_show_as_badge(tmp_path):
+    """Bản 0.7: đơn có hai dòng giống hệt nhau (file mẫu có sẵn) hiện nhãn "⚠ Số lượng", không lẫn với trường trống."""
+    store, ing = make(tmp_path)
+    put(tmp_path / "exports", YEU_CAU, "YeuCau_q.xlsx", age_seconds=600)
+    ing.scan()
+    orders = store.orders()
+    flagged = [o for o in orders if o.qty_lines]
+    assert len(flagged) == 1
+    o = flagged[0]
+    assert view.B_QTY in view.order_badges(o)
+    lines = store.lines_for([o.order_key])[o.order_key]
+    qty_lines = [line for line in lines if any(i.startswith(view.QTY_PREFIX) for i in line.issues)]
+    assert qty_lines and "giống hệt" in qty_lines[0].issues[-1]
+    assert view.B_QTY in view.line_badges(qty_lines[0], o)
+    # Không đếm vào "trường trống"
+    assert all(view.B_QTY not in view.order_badges(x) for x in orders if x is not o)
+
+
+def test_line_badges_hide_sent_state_when_same_as_order():
+    """Bản 0.6 lặp "☁ Gửi?" ở mọi dòng thuốc; giờ dòng thuốc chỉ hiện chuyện gửi khi đơn gửi một phần."""
+    from bvubphache_automation.orders.store import LineRecord, OrderSummary
+
+    def line(sent):
+        return LineRecord(id=1, format="YEU_CAU_PHA", row_key="k", order_key="o", ma_don="o", ten_thuoc="T",
+                          ten_thuoc_goc="T", hoat_chat_goc="", ma_thuoc="1", don_vi="Lọ", lieu_dung=1.0, so_lo="",
+                          han_dung="", ngay_pha="", raw=[], issues=[], first_seen="", last_seen="",
+                          seen_count=1, sent_at="2026-12-16T16:06:00" if sent else None, sent_worker="",
+                          sent_job_id=None, web_created=False, printed_at=None)
+
+    def order(sent_lines, lines=2):
+        return OrderSummary(order_key="o", ma_don="o", ma_bn="", ten_bn="", khoa="", ngay_y_lenh="",
+                            ngay_y_lenh_text="", lines=lines, yc_lines=lines, dp_lines=0, sent_lines=sent_lines,
+                            sent_worker="", unknown_worker=sent_lines, web_created=False, printed_lines=0,
+                            issue_lines=0, first_seen="", last_seen="")
+
+    assert view.line_badges(line(True), order(2)) == []
+    assert view.line_badges(line(True), order(1)) == [view.B_SENT_UNKNOWN]
+    assert view.line_badges(line(False), order(1)) == [view.B_NOT_SENT]
+    assert view.badge_text(view.B_SENT_UNKNOWN) == "☁ Đã gửi"
+    assert view.B_SENT_UNKNOWN in view.order_badges(order(2))

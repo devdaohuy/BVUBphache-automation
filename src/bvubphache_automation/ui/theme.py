@@ -51,6 +51,8 @@ FEATURE_STYLES = {
 FEATURE_DEFAULT = ("gear", ACCENT, ACCENT_SOFT)
 
 # (chữ, nền) cho nhãn trạng thái
+ROW_HEIGHT = 30  # chiều cao một hàng trong bảng (px)
+
 TONES = {
     "ok": ("#0e7a2f", "#dcf5e3"),
     "running": ("#0f6cbd", "#e1eefb"),
@@ -165,7 +167,7 @@ def _configure_styles(root: tk.Tk, fonts: Fonts) -> None:
     style.configure("Panel.TCheckbutton", background=CARD, font=fonts.body)
     style.configure("Switch.TCheckbutton", background=CARD, font=fonts.body)
     style.configure("Page.Switch.TCheckbutton", background=BG, font=fonts.body)
-    style.configure("Treeview", rowheight=30, font=fonts.body)
+    style.configure("Treeview", rowheight=ROW_HEIGHT, font=fonts.body)
     style.configure("Treeview.Heading", font=fonts.body_bold, foreground=MUTED)
     style.map("Treeview", background=[("selected", SELECT_BG)], foreground=[("selected", TEXT)])
     style.configure("Chip.TLabel", background=CARD, font=fonts.small, **flat_card)
