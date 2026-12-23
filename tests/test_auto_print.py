@@ -752,3 +752,25 @@ def test_da_pha_arrives_later_then_prints(store):
 
 def test_label_status_waiting_da_pha():
     assert "Đã pha" in label_status(None, "", None, True, True, waiting_da_pha=True)[0]
+
+
+def test_pharmacist_log_has_no_ma_don(store, caplog):
+    """Nhật ký dược sĩ (userlog) không ghi mã đơn: đơn in, đơn bị chặn, đơn lỗi máy in, đơn cần in tay."""
+    import logging
+
+    from bvubphache_automation.userlog import USER_LOGGER
+
+    code = "9912160004"
+    with store._lock, store._conn:
+        rows = store._conn.execute("SELECT * FROM lines WHERE ma_don = ?", (code,)).fetchall()
+        for row in rows:
+            _add_brand(store, dict(row))
+    enter(store, SINGLE)
+    caplog.set_level(logging.INFO, logger=USER_LOGGER)
+    p = printer(store, Client(), Sink(fail=1))
+    for _ in range(3):
+        p.run_once()
+    texts = [r.getMessage() for r in caplog.records if r.name == USER_LOGGER]
+    assert texts
+    codes = {o["ma_don"] for o in store.label_orders("2026-12-16")}
+    assert not [t for t in texts for c in codes if c in t]

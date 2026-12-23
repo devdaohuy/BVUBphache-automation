@@ -295,7 +295,7 @@ class AutoPrinter:
                 if not plan.ok:
                     if job is None or job["state"] != MANUAL or job["reason"] != plan.reason:
                         self.store.set_label_job(ma_don, MANUAL, now, reason=plan.reason, detail=plan.detail)
-                        user_event(WARN, f"Đơn {ma_don} cần in nhãn tay trên web: {plan.reason}", feature="in_nhan")
+                        user_event(WARN, f"Một đơn cần in nhãn tay trên web: {plan.reason}. Mã đơn xem ở trang In nhãn", feature="in_nhan")
                     res.manual += 1
                     continue
                 if job is not None and job["state"] == MANUAL:
@@ -457,7 +457,7 @@ class AutoPrinter:
             res.failed += 1
             log.warning("In nhãn lỗi trước khi gửi xuống máy in (lần %d): %s", attempts, exc)
             if state == FAILED:
-                user_event(ERROR, f"Chưa in được nhãn đơn {ma_don} sau {attempts} lần", step="Gửi lệnh in",
+                user_event(ERROR, f"Một đơn chưa in được nhãn sau {attempts} lần (mã đơn xem ở trang In nhãn)", step="Gửi lệnh in",
                            advice="Kiểm tra máy in nhãn (giấy, cáp, đèn báo), rồi in đơn này trên web hoặc bấm Xét lại.",
                            feature="in_nhan")
                 self._alert(client, "label_print_failed", "Máy treo chưa in được nhãn",
@@ -468,7 +468,7 @@ class AutoPrinter:
                                      detail=str(exc)[:300], attempts=attempts + 1)
             res.unsure += 1
             log.warning("In nhãn lỗi giữa chừng: %s", exc)
-            user_event(WARN, f"Đơn {ma_don}: máy in lỗi giữa chừng, chưa rõ nhãn đã ra chưa", step="Gửi lệnh in",
+            user_event(WARN, "Máy in lỗi giữa chừng một đơn, chưa rõ nhãn đã ra chưa (mã đơn xem ở trang In nhãn)", step="Gửi lệnh in",
                        advice="Xem máy in. Chưa có nhãn thì in trên web hoặc bấm Xét lại. Có nhãn rồi thì không in nữa.",
                        feature="in_nhan")
             self._alert(client, "label_print_failed", "Máy treo in nhãn lỗi giữa chừng",
@@ -477,7 +477,7 @@ class AutoPrinter:
         printed_at = self._now().astimezone().isoformat(timespec="seconds")
         self.store.set_label_job(ma_don, PRINTED, now, printed_at=printed_at, reason="", detail="")
         res.printed += 1
-        user_event(OK, f"Đã in nhãn đơn {ma_don}", feature="in_nhan")
+        user_event(OK, "Đã in nhãn một đơn", feature="in_nhan")
         self._report(client, [(ma_don, printed_at, len(plan.labels), extra)], res, now)
         return True
 
@@ -520,7 +520,7 @@ class AutoPrinter:
                now: datetime) -> None:
         self.store.set_label_job(ma_don, BLOCKED, now, reason=plan.reason, detail=plan.detail)
         res.blocked += 1
-        user_event(WARN, f"Không in nhãn đơn {ma_don}: trùng hoạt chất khác biệt dược ({plan.detail})",
+        user_event(WARN, f"Không in nhãn một đơn: trùng hoạt chất khác biệt dược ({plan.detail}). Mã đơn xem ở trang In nhãn",
                    advice="DS kiểm tra lại đơn với khoa, rồi in tay trên web.", feature="in_nhan")
         if client is not None and self._alert(
             client, "label_blocked", "Chặn in nhãn: trùng hoạt chất",
@@ -545,7 +545,7 @@ class AutoPrinter:
         for ma_don, job in jobs.items():
             if job["state"] == PRINTING:
                 self.store.set_label_job(ma_don, UNSURE, now, reason="App tắt lúc đang in, chưa rõ đã in chưa")
-                user_event(WARN, f"Đơn {ma_don}: app tắt lúc đang in nhãn, chưa rõ nhãn đã ra chưa",
+                user_event(WARN, "App tắt lúc đang in nhãn một đơn, chưa rõ nhãn đã ra chưa (mã đơn xem ở trang In nhãn)",
                            advice="Kiểm tra máy in. Nếu chưa có nhãn thì bấm In lại trong trang In nhãn.",
                            feature="in_nhan")
 

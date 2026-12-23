@@ -6,6 +6,13 @@ chỉ nằm trên máy treo, app không gửi nó đi đâu.
 
 Mỗi dòng thuốc lưu một lần theo (loại file, khóa dòng của trang web). File sau có lại dòng đó thì chỉ cập nhật
 lần cuối thấy. Mỗi file đã đọc ghi một dòng trong bảng files (theo dấu vân tay nội dung) để không đọc lại.
+
+Quy tắc Yêu cầu / Đã pha (anh Huy 23/12): đơn Yêu cầu pha (1903) là hàng đợi; đơn Đã pha (1902) cập nhật chính đơn
+yêu cầu cùng mã đơn (chưa có thì thành đơn mới). Vì vậy:
+  - thông tin đơn (khoa, bệnh nhân, ngày y lệnh) lấy từ dòng Đã pha nếu có, không có mới lấy từ Yêu cầu pha;
+  - nhập lại file Yêu cầu pha mà đơn đó đã có Đã pha thì không cập nhật, không thêm dòng (đếm vào kept_da_pha);
+  - thuốc có trong Yêu cầu pha mà không có trong Đã pha của cùng đơn thì bỏ dòng Yêu cầu đó (Đã pha là chuẩn, đã
+    online trên eHospital), đếm vào removed_yc.
 """
 
 from __future__ import annotations
@@ -203,6 +210,8 @@ class UpsertResult:
     new_lines: int = 0
     updated_lines: int = 0
     new_orders: int = 0
+    kept_da_pha: int = 0  # dòng Yêu cầu pha bỏ qua vì đơn đã có Đã pha
+    removed_yc: int = 0  # dòng Yêu cầu pha đã bỏ vì thuốc không có trong Đã pha của đơn
     new_raw_indexes: list[int] = field(default_factory=list)  # số dòng Excel của dòng thuốc mới thêm
 
 
@@ -334,11 +343,17 @@ class OrderStore:
             known_orders = {
                 r[0] for r in self._conn.execute("SELECT DISTINCT order_key FROM lines").fetchall()
             }
+            da_pha_orders = {
+                r[0] for r in self._conn.execute("SELECT DISTINCT order_key FROM lines WHERE format = 'DA_PHA'")
+            }
             new_orders: set[str] = set()
             for row in rows:
                 raw_values = raw.get(int(row.get("rawIndex") or 0), [])
                 values = _line_values(row, raw_values)
                 okey = order_key(row)
+                if row["sourceFormat"] == "YEU_CAU_PHA" and okey in da_pha_orders and not okey.startswith("BN:"):
+                    result.kept_da_pha += 1  # đơn đã pha: Yêu cầu pha không cập nhật đơn nữa
+                    continue
                 params = {
                     **values,
                     "order_key": okey,
@@ -376,8 +391,22 @@ class OrderStore:
                     )
                     result.updated_lines += 1
             result.new_orders = len(new_orders)
+            result.removed_yc = self._drop_request_lines_missing_from_da_pha()
             self.revision += 1
         return result
+
+    def _drop_request_lines_missing_from_da_pha(self) -> int:
+        """Bỏ dòng Yêu cầu pha của đơn đã có Đã pha mà thuốc (mã thuốc, không có mã thì tên) không có trong Đã pha.
+        Gọi trong cùng giao dịch với upsert_lines."""
+        key = _drug_key_sql()
+        cur = self._conn.execute(
+            f"DELETE FROM lines WHERE format = 'YEU_CAU_PHA' AND order_key NOT LIKE 'BN:%'"
+            f" AND order_key IN (SELECT order_key FROM lines WHERE format = 'DA_PHA')"
+            f" AND NOT EXISTS (SELECT 1 FROM lines AS d WHERE d.format = 'DA_PHA' AND d.order_key = lines.order_key"
+            f" AND {key.replace('ma_thuoc', 'd.ma_thuoc').replace('ten_thuoc', 'd.ten_thuoc')}"
+            f" = {key.replace('ma_thuoc', 'lines.ma_thuoc').replace('ten_thuoc', 'lines.ten_thuoc')})"
+        )
+        return int(cur.rowcount or 0)
 
     def mark_lines_sent(self, keys: Iterable[tuple[str, str]], when: str, worker: str, job_id: str | None) -> int:
         """Đánh dấu dòng (loại file, khóa dòng) đã gửi lên app web. Giữ lần gửi đầu tiên."""
@@ -536,12 +565,13 @@ class OrderStore:
 
     def label_orders(self, day: str) -> list[dict[str, Any]]:
         """Các đơn có mã đơn của một ngày (ngày y lệnh hoặc ngày pha), để in nhãn: [{ma_don, order_key, khoa,
-        ten_bn, ma_bn, ngay_y_lenh_text, first_seen}], mới trước."""
+        ten_bn, ma_bn, ngay_y_lenh_text, dp_lines, first_seen}], mới trước. Thông tin đơn lấy từ dòng Đã pha nếu có."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT ma_don, MAX(order_key) AS order_key, MAX(khoa) AS khoa, MAX(ten_bn) AS ten_bn,"
-                " MAX(ma_bn) AS ma_bn, MIN(NULLIF(ngay_y_lenh_text, '')) AS ngay_y_lenh_text,"
-                " MIN(first_seen) AS first_seen FROM lines"
+                "SELECT ma_don, MAX(order_key) AS order_key, COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(khoa, '') END), MAX(NULLIF(khoa, ''))) AS khoa,"
+                " COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(ten_bn, '') END), MAX(NULLIF(ten_bn, ''))) AS ten_bn, COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(ma_bn, '') END), MAX(NULLIF(ma_bn, ''))) AS ma_bn,"
+                " COALESCE(MIN(CASE WHEN format = 'DA_PHA' THEN NULLIF(ngay_y_lenh_text, '') END), MIN(NULLIF(ngay_y_lenh_text, ''))) AS ngay_y_lenh_text,"
+                " SUM(format = 'DA_PHA') AS dp_lines, MIN(first_seen) AS first_seen FROM lines"
                 " WHERE ma_don <> '' AND (ngay_y_lenh = ? OR ngay_pha = ?)"
                 " GROUP BY ma_don ORDER BY first_seen DESC, ma_don DESC",
                 (day, day),
@@ -618,8 +648,9 @@ class OrderStore:
     ) -> list[OrderSummary]:
         where, params = self._filters(day, khoa, search)
         sql = (
-            "SELECT order_key, MAX(ma_don) AS ma_don, MAX(ma_bn) AS ma_bn, MAX(ten_bn) AS ten_bn, MAX(khoa) AS khoa,"
-            " MIN(NULLIF(ngay_y_lenh, '')) AS ngay_y_lenh, MIN(NULLIF(ngay_y_lenh_text, '')) AS ngay_y_lenh_text,"
+            "SELECT order_key, MAX(ma_don) AS ma_don, COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(ma_bn, '') END), MAX(NULLIF(ma_bn, ''))) AS ma_bn, COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(ten_bn, '') END), MAX(NULLIF(ten_bn, ''))) AS ten_bn,"
+            " COALESCE(MAX(CASE WHEN format = 'DA_PHA' THEN NULLIF(khoa, '') END), MAX(NULLIF(khoa, ''))) AS khoa, COALESCE(MIN(CASE WHEN format = 'DA_PHA' THEN NULLIF(ngay_y_lenh, '') END), MIN(NULLIF(ngay_y_lenh, ''))) AS ngay_y_lenh,"
+            " COALESCE(MIN(CASE WHEN format = 'DA_PHA' THEN NULLIF(ngay_y_lenh_text, '') END), MIN(NULLIF(ngay_y_lenh_text, ''))) AS ngay_y_lenh_text,"
             " COUNT(*) AS n, SUM(format = 'YEU_CAU_PHA') AS yc, SUM(format = 'DA_PHA') AS dp,"
             " SUM(sent_at IS NOT NULL) AS sent, MAX(sent_worker) AS worker,"
             " SUM(sent_at IS NOT NULL AND COALESCE(sent_worker, '') = '') AS unknown_worker,"

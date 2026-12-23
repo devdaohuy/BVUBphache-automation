@@ -135,10 +135,27 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _attach_parent_console() -> None:
+    """Bản .exe đóng gói dạng app cửa sổ nên chạy lệnh trong cửa sổ dòng lệnh không thấy chữ. Khi chạy lệnh (không
+    phải mở app) mà chưa có chỗ in, gắn vào cửa sổ dòng lệnh đang gọi app để chữ hiện ra."""
+    if sys.platform != "win32" or sys.stdout is not None:
+        return  # đã có chỗ in (cửa sổ dòng lệnh, hoặc đang ghi ra file): giữ nguyên
+    try:
+        import ctypes
+
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+            sys.stderr = sys.stdout
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _console_utf8() -> None:
     """Console Windows mặc định cp1252 không in được tiếng Việt: đổi stdout/stderr sang UTF-8, chữ không in được thì
     thay bằng dấu ?, không bao giờ làm lệnh dừng vì lỗi in."""
     for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except Exception:  # noqa: BLE001 - không có console (bản không cửa sổ) hoặc luồng không đổi được
@@ -146,8 +163,10 @@ def _console_utf8() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _console_utf8()
     args = parse_args(argv)
+    if args.check_worker or args.list_printers or args.print_test_label:
+        _attach_parent_console()
+    _console_utf8()
     base = app_base_dir()
     config_file = (args.config or base / "config.toml").resolve()
 
