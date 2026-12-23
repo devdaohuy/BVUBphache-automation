@@ -36,7 +36,7 @@ PRINT_SOURCE = "automation_app"
 CLAIM_PATH = "/integrations/automation/label-holds"
 RELEASE_PATH = "/integrations/automation/label-holds/release"
 # Danh mục pha thuốc để tính ml (bản 0.9). Chỉ đọc, không có dữ liệu bệnh nhân.
-CATALOG_PATH = "/integrations/automation/catalog"
+CATALOG_PATH = "/integrations/automation/drug-catalog"
 
 log = logging.getLogger(__name__)
 
@@ -193,8 +193,8 @@ class WorkerClient:
         return self._call("POST", RELEASE_PATH, {"maDon": str(ma_don), "agent": agent, "holdId": hold_id})
 
     def get_catalog(self) -> dict[str, Any]:
-        """Danh mục pha thuốc: {items: [{maThuoc, dmPhaThuocId, tenThuongMai, hamLuongMg, donViHamLuong, nongDo,
-        dangBaoChe}], generatedAt}."""
+        """Danh mục pha thuốc (worker staging ecbabcb): {ok, items: [{id, maThuoc: [mã dược...], tenThuongMai, loai,
+        dangBaoChe, donViHamLuong, nongDo, hamLuongMg (đã đổi ra mg, chỉ thuốc Active), nongDoMgMl (chỉ Active)}]}."""
         return self._call("GET", CATALOG_PATH)
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:

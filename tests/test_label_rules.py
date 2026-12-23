@@ -256,14 +256,22 @@ def test_catalog_sync_from_worker_and_age_limit(tmp_path):
         def get_catalog(self):
             if self.fail:
                 raise RuntimeError("502")
-            return {"items": [{"maThuoc": "99.004", "dmPhaThuocId": 23, "tenThuongMai": "Gemzar 1g", "hamLuongMg": 1,
-                               "donViHamLuong": "g", "nongDo": 38, "dangBaoChe": "Bột"}]}
+            return {"ok": True, "items": [
+                {"id": 23, "maThuoc": ["99.004", "99.014"], "tenThuongMai": "Gemzar 1g", "loai": "Active",
+                 "hamLuong": "1g", "donViHamLuong": "g", "nongDo": 38, "hamLuongMg": 1000, "nongDoMgMl": 38,
+                 "dangBaoChe": "Bột"},
+                {"id": 3, "maThuoc": ["99.006"], "tenThuongMai": "Natri clorid 0,9% 500ml", "loai": "Vehicle",
+                 "nongDo": 0.9, "hamLuongMg": None, "nongDoMgMl": None},
+                {"id": 99, "maThuoc": [], "tenThuongMai": "Chưa nối mã", "loai": "Active", "hamLuongMg": 50,
+                 "nongDoMgMl": 5}]}
 
     path = tmp_path / "danh-muc-pha-thuoc.json"
     sync = CatalogSync(path, seconds=0, now=lambda: now["t"])
     files = CatalogFile(path, now=lambda: now["t"])
     c = C()
     assert sync.maybe_sync(c) and files.get().get("99.004").ham_luong_mg == 1000
+    assert files.get().get("99.014").nong_do == 38 and files.get().get("99.006").nong_do is None
+    assert len(files.get().entries) == 3
     # worker lỗi: giữ bản cũ còn hạn
     c.fail = True
     now["t"] += timedelta(hours=5)

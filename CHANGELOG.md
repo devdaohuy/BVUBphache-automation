@@ -28,11 +28,13 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   theo mã dược giống web (DMThuoc.MaThuoc -> DmphathuocId -> dmphathuoc), hàm lượng một lọ lấy ở danh mục (đơn vị g
   đổi ra mg), làm tròn một chữ số như web. Thuốc không có trong danh mục, danh mục không có nồng độ, hoặc các lọ trong
   một nhãn khác nồng độ: để trống ô ml, không đoán. Hàm lượng ở danh mục khác tên thuốc: không in tự động (in tay).
-  Danh mục lấy qua worker (`GET /integrations/automation/catalog`, anh chốt 23/12: đồng bộ trực tiếp với web), tải lại
+  Danh mục lấy qua worker (`GET /integrations/automation/drug-catalog`, anh chốt 23/12: đồng bộ trực tiếp với web), tải lại
   mỗi 10 phút, lưu bản gần nhất ở `data/danh-muc-pha-thuoc.json`. Bản lưu quá 24 giờ thì không dùng (ô ml để trống).
   Khung Máy in nhãn ghi danh mục lấy từ web lúc nào.
 - Sửa lỗi bản 0.8: eHospital ghi hàm lượng Docetaxel EBEWE là "10mg/ml" (nồng độ), app hiểu nhầm là 10 mg một lọ.
   Giờ cột hàm lượng dạng "mg/ml" được bỏ qua và đọc ở tên thuốc (80mg/8ml -> 80 mg). Bản 0.8 chưa in thật lần nào.
+- Lệnh kiểm tra worker không in gì: `BVUBphache-automation.exe --check-worker TEST-DON-20` đọc danh mục, tra đơn, xin
+  giữ rồi nhả ngay đơn đó bằng khóa thật của app (dùng với đơn [TEST] trên bản thử).
 - In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên
   nhãn và không gửi lên web. Khóa `require_stt`, `require_dich_vu` cũ trong config.toml không còn dùng.
 - Khung **Máy in nhãn** ở đầu trang In nhãn: chọn máy in trong danh sách máy in Windows, trạng thái Windows báo (Sẵn

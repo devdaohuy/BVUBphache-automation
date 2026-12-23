@@ -130,3 +130,45 @@ def test_order_without_lookup_has_no_web_badge():
     assert view.web_badge(o) is None
     assert view.web_text(o) == ("chưa tra", "off")
     assert view.web_status_text("", "", "") == "Chưa tra app web (chỉ tra khi app gửi đơn thật)"
+
+
+def test_check_worker_command_holds_and_releases(tmp_path, capsys):
+    """--check-worker: đọc danh mục, tra đơn, giữ rồi nhả, không in gì (worker giả)."""
+    import json as _json
+
+    from bvubphache_automation.config import parse_config
+    from bvubphache_automation.worker import check, client as wc
+
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        path = url.split("/integrations/automation")[1]
+        calls.append(path)
+        data = _json.loads(body) if body else None
+        if path == "/drug-catalog":
+            return 200, _json.dumps({"ok": True, "items": [
+                {"id": 1, "maThuoc": ["9.1"], "hamLuongMg": 80, "nongDoMgMl": 10}]}).encode()
+        if path == "/orders/lookup":
+            return 200, _json.dumps({"ok": True, "found": {"TEST-1": {"trangThai": "Đợi", "soLanInNhan": 0}},
+                                     "missing": []}).encode()
+        if path == "/label-holds":
+            return 200, _json.dumps({"ok": True, "allowed": True, "holdId": data["holdId"],
+                                     "remainingSeconds": 119}).encode()
+        if path == "/label-holds/release":
+            return 200, b'{"ok": true, "allowed": false, "released": true}'
+        return 404, b"{}"
+
+    (tmp_path / "agent.key").write_text("k" * 40, encoding="utf-8")
+    cfg = parse_config({"worker_import": {"mode": "send", "base_url": "https://w.example.dev",
+                                          "agent_key_file": "agent.key"}})
+    orig = wc.urllib_transport
+    try:
+        check.WorkerClient = lambda base, key, timeout=0: wc.WorkerClient(base, key, timeout=timeout,
+                                                                          transport=transport)
+        assert check.check_worker_cmd(cfg, tmp_path, "TEST-1", "MAY") == 0
+    finally:
+        check.WorkerClient = wc.WorkerClient
+        wc.urllib_transport = orig
+    out = capsys.readouterr().out
+    assert calls == ["/drug-catalog", "/orders/lookup", "/label-holds", "/label-holds/release"]
+    assert "1 mã có nồng độ" in out and "ĐƯỢC giữ" in out and "đã nhả" in out and "Không in nhãn nào" in out

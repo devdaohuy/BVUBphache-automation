@@ -6,8 +6,8 @@ Web làm tròn hàm lượng và số ml một chữ số thập phân (Math.rou
 
 Thuốc không có trong danh mục, hoặc danh mục không có nồng độ (dung môi, ô trống): app để trống ô ml, không đoán.
 
-Nguồn (anh chốt 23/12): lấy qua worker để đồng bộ trực tiếp với web: GET /integrations/automation/catalog
-(docs/automation-labels/worker-claim.md, mục 6). App tải lại mỗi 10 phút và lưu bản tải gần nhất vào file dưới đây.
+Nguồn (anh chốt 23/12): lấy qua worker để đồng bộ trực tiếp với web: GET /integrations/automation/drug-catalog
+(worker staging ecbabcb). App tải lại mỗi 10 phút và lưu bản tải gần nhất vào file dưới đây.
 Bản lưu quá 24 giờ (worker không trả lời lâu) thì không dùng nữa: ô ml để trống.
 
 File: data/danh-muc-pha-thuoc.json cạnh file .exe (không đưa vào mã nguồn vì là dữ liệu của bệnh viện):
@@ -113,19 +113,26 @@ class DrugCatalog:
 
 
 def from_worker(data: Any, now: datetime) -> dict[str, Any]:
-    """Đổi trả lời của worker (camelCase) sang dạng file của app. Trả lời không đúng dạng thì ValueError."""
+    """Đổi trả lời của worker sang dạng file của app. Trả lời không đúng dạng thì ValueError.
+
+    Worker trả mỗi thuốc của danh mục một dòng, kèm danh sách mã dược nối tới nó (maThuoc). hamLuongMg đã đổi ra mg và
+    nongDoMgMl chỉ có với thuốc chính (Loai = Active); dung môi để trống, app không tính ml."""
     if not isinstance(data, dict) or not isinstance(data.get("items"), list):
         raise ValueError("worker trả danh mục không đúng dạng")
     items = []
     for raw in data["items"]:
         if not isinstance(raw, dict):
             continue
-        items.append({
-            "ma_thuoc": raw.get("maThuoc"), "dm_id": raw.get("dmPhaThuocId"),
-            "ten_thuong_mai": raw.get("tenThuongMai"), "ham_luong_mg": raw.get("hamLuongMg"),
-            "don_vi_ham_luong": raw.get("donViHamLuong"), "nong_do": raw.get("nongDo"),
-            "dang_bao_che": raw.get("dangBaoChe"),
-        })
+        codes = raw.get("maThuoc")
+        codes = codes if isinstance(codes, list) else [codes]
+        for ma in codes:
+            if not isinstance(ma, str) or not ma.strip():
+                continue
+            items.append({
+                "ma_thuoc": ma.strip(), "dm_id": raw.get("id"), "ten_thuong_mai": raw.get("tenThuongMai"),
+                "ham_luong_mg": raw.get("hamLuongMg"), "don_vi_ham_luong": "mg", "nong_do": raw.get("nongDoMgMl"),
+                "dang_bao_che": raw.get("dangBaoChe"),
+            })
     return {"source": "worker", "read_at": now.astimezone().isoformat(timespec="seconds"), "items": items}
 
 

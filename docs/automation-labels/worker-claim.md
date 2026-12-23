@@ -48,6 +48,10 @@ Sau khi tra web thấy đơn "Đợi" và chưa in, app gọi `claim`. Chỉ in 
 `claimToken`. Lỗi, hết thời gian, 404 (worker chưa có đường này), trả lời thiếu hay lạ: **không in**.
 `[label_printer] require_claim = false` chỉ để chạy thử khi worker chưa có bước giữ đơn; mặc định là true.
 
+> Cập nhật 23/12 10:15: worker staging ecbabcb làm đường `GET /integrations/automation/drug-catalog`, trả mỗi thuốc
+> một dòng `{id, maThuoc: [...], tenThuongMai, loai, hamLuongMg (đã ra mg, chỉ Active), nongDoMgMl (chỉ Active)}`.
+> App 0.9 đọc đúng dạng này. Mục 6 dưới là đề xuất ban đầu.
+
 ## 6. GET /integrations/automation/catalog: danh mục pha thuốc cho app tính ml (anh chốt 23/12)
 Công thức anh Huy: ml rút = hàm lượng (mg) / nồng độ (mg/ml). App lấy danh mục qua worker để đồng bộ trực tiếp với web.
 Trả về (chỉ đọc, không có dữ liệu bệnh nhân), nối giống web: `DMThuoc.MaThuoc -> DMThuoc.DmphathuocId -> dmphathuoc`:

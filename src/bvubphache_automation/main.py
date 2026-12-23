@@ -125,6 +125,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--printer", default="", help="tên máy in dùng cho --print-test-label (thay cấu hình)")
     parser.add_argument(
+        "--check-worker", metavar="MA_DON", default="",
+        help="kiểm tra worker (danh mục, tra đơn, giữ rồi nhả đơn MA_DON), không in gì, rồi thoát",
+    )
+    parser.add_argument(
         "--ui-smoke-test", action="store_true", help="mở màn hình vài giây rồi tự tắt (kiểm tra bản đóng gói)"
     )
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
@@ -156,6 +160,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.print_test_label and code == 0:
             code = print_test_label_cmd(cfg.label_printer, args.printer, args.calibration)
         return code
+
+    if args.check_worker:
+        import re
+        import socket
+
+        from .worker.check import check_worker_cmd
+
+        agent = re.sub(r"[^A-Za-z0-9_.-]", "-", cfg.label_printer.agent_name or socket.gethostname())[:64]
+        return check_worker_cmd(cfg, paths.base_dir, args.check_worker.strip(), agent or "may-treo")
 
     lock = InstanceLock(paths.data_dir / "app.lock")
     try:
