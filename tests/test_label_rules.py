@@ -285,3 +285,83 @@ def test_catalog_sync_from_worker_and_age_limit(tmp_path):
     c.get_catalog = lambda: {"x": 1}
     before = path.read_text(encoding="utf-8")
     assert not sync.maybe_sync(c) and path.read_text(encoding="utf-8") == before
+
+
+def test_label_notes_from_catalog_like_web():
+    from datetime import datetime as dt
+
+    from bvubphache_automation.printing.catalog import from_worker
+
+    data = from_worker({"items": [
+        {"id": 1, "maThuoc": ["99.101"], "tenThuongMai": "Bestdocel 20mg/1ml", "hamLuongMg": 20, "nongDoMgMl": 20,
+         "thongTinNhan": "Sử dụng trong 24 giờ kể từ lúc pha", "hienThiThongTinNhan": 1,
+         "baoQuanSauPhaChe": "Bảo quản từ 2 - 8°C", "hienThiBaoQuanSauPhaChe": True},
+        {"id": 2, "maThuoc": ["99.102"], "tenThuongMai": "Anzatax 30mg/5ml", "hamLuongMg": 30, "nongDoMgMl": 6,
+         "thongTinNhan": "Sử dụng trong 24 giờ kể từ lúc pha", "hienThiThongTinNhan": False,
+         "baoQuanSauPhaChe": "Bảo quản từ 2 - 8°C"},
+        {"id": 3, "maThuoc": ["99.103"], "tenThuongMai": "Thuốc cũ 50mg", "hamLuongMg": 50, "nongDoMgMl": 5,
+         "thongTinNhan": "null", "baoQuanSauPhaChe": None},
+    ]}, dt(2026, 12, 23, 9, 0))
+    cat = DrugCatalog.from_json(data)
+    p1 = plan_label([cat_line("99.101", "Bestdocel 20mg/1ml", "Docetaxel", "20mg", 2)], "1", True, TODAY, catalog=cat)
+    assert p1.labels[0].luu_y == ("[!]Sử dụng trong 24 giờ kể từ lúc pha", "[*]Bảo quản từ 2 - 8°C")
+    p2 = plan_label([cat_line("99.102", "Anzatax 30mg/5ml", "Paclitaxel", "30mg", 1)], "1", True, TODAY, catalog=cat)
+    assert p2.labels[0].luu_y == ("[*]Bảo quản từ 2 - 8°C",)  # web tắt hiển thị dòng [!] của thuốc này
+    p3 = plan_label([cat_line("99.103", "Thuốc cũ 50mg", "X", "50mg", 1)], "1", True, TODAY, catalog=cat)
+    assert p3.labels[0].luu_y == ()
+    # Không có danh mục: phần Lưu ý để trống như trước.
+    p4 = plan_label([cat_line("99.101", "Bestdocel 20mg/1ml", "Docetaxel", "20mg", 2)], "1", True, TODAY)
+    assert p4.labels[0].luu_y == ()
+
+
+def _two_drug_order(nacl=2.0):
+    return [
+        line("Anzatax 100mg/16,7ml", "Paclitaxel", "100mg/16,7ml", sl=2, fmt="DA_PHA", lo="A1", ma_thuoc="99.201"),
+        line("Gemcitabine 1000mg", "Gemcitabine", "1000mg", fmt="DA_PHA", lo="G1", ma_thuoc="99.202"),
+        line("Natri clorid 0,9% 250ml", "Natri clorid", "0,9%", "Chai", sl=nacl, fmt="DA_PHA", lo="N1",
+             ma_thuoc="99.203"),
+    ]
+
+
+def _web(*labels):
+    from bvubphache_automation.printing.label_rules import WebLabel
+
+    return [WebLabel.from_worker(x) for x in labels]
+
+
+def test_two_drugs_with_vehicle_print_two_labels_like_web():
+    web = _web(
+        {"actives": [{"maThuoc": "99.201"}], "vehicle": {"maThuoc": "99.203"}, "decisionMode": "score", "warnings": []},
+        {"actives": ["99.202"], "vehicle": "99.203", "decisionMode": "auto", "warnings": []},
+    )
+    plan = plan_label(_two_drug_order(), "4", True, TODAY, web_labels=web)
+    assert plan.ok and [lb.ten_thuoc for lb in plan.labels] == ["ANZATAX", "GEMCITABINE"]
+    first, second = plan.labels
+    assert [c.ten for c in first.thanh_phan] == ["Anzatax 100mg/16,7ml", "Natri clorid 0,9% 250ml"]
+    assert first.thanh_phan[1].so_luong == "1 Chai" and first.thanh_phan[1].lo == "N1"  # mỗi nhãn một chai
+    assert [c.ten for c in second.thanh_phan] == ["Gemcitabine 1000mg", "Natri clorid 0,9% 250ml"]
+    assert first.lieu.startswith("200 mg") and second.lieu.startswith("1000 mg")
+
+
+def test_web_pairing_not_sure_stays_manual():
+    ok1 = {"actives": ["99.201"], "vehicle": "99.203", "decisionMode": "score", "warnings": []}
+    ok2 = {"actives": ["99.202"], "vehicle": "99.203", "decisionMode": "score", "warnings": []}
+    cases = [
+        None,  # worker chưa trả lời
+        _web(ok1, {**ok2, "warnings": ["AmbiguousVehicleMultipleCandidates"]}),  # web còn cảnh báo
+        _web(ok1, {**ok2, "decisionMode": "ambiguous"}),  # web chưa chọn được dung môi
+        _web(ok1, {**ok2, "vehicle": None}),  # nhãn không có dung môi
+        _web(ok1),  # web thiếu nhãn cho Gemcitabine
+        _web(ok1, ok2, ok2),  # thuốc xuất hiện hai lần
+        _web(ok1, {**ok2, "actives": ["99.999"]}),  # mã không có trong đơn của app
+        _web(ok1, {**ok2, "vehicle": "99.999"}),  # dung môi không có trong đơn
+    ]
+    for web in cases:
+        plan = plan_label(_two_drug_order(), "4", True, TODAY, web_labels=web)
+        assert not plan.ok and "in tay" in plan.reason, web
+    # Đơn có 1 chai mà web ghép 2 nhãn (mỗi nhãn 1 chai): dùng quá số chai trong đơn, không in.
+    plan = plan_label(_two_drug_order(nacl=1.0), "4", True, TODAY, web_labels=_web(ok1, ok2))
+    assert not plan.ok and "dung môi" in plan.detail
+    # Đơn 3 chai, web ghép 2 nhãn: in như web (chai dư không lên nhãn nào).
+    plan = plan_label(_two_drug_order(nacl=3.0), "4", True, TODAY, web_labels=_web(ok1, ok2))
+    assert plan.ok and len(plan.labels) == 2

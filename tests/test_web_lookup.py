@@ -156,6 +156,10 @@ def test_check_worker_command_holds_and_releases(tmp_path, capsys):
                                      "remainingSeconds": 119}).encode()
         if path == "/label-holds/release":
             return 200, b'{"ok": true, "allowed": false, "released": true}'
+        if path == "/order-labels":
+            return 200, _json.dumps({"ok": True, "maDon": data["maDon"], "labels": [
+                {"actives": [{"maThuoc": "9.1"}], "vehicle": {"maThuoc": "9.9"}, "decisionMode": "score",
+                 "warnings": []}]}).encode()
         return 404, b"{}"
 
     (tmp_path / "agent.key").write_text("k" * 40, encoding="utf-8")
@@ -170,7 +174,8 @@ def test_check_worker_command_holds_and_releases(tmp_path, capsys):
         check.WorkerClient = wc.WorkerClient
         wc.urllib_transport = orig
     out = capsys.readouterr().out
-    assert calls == ["/drug-catalog", "/orders/lookup", "/label-holds", "/label-holds/release"]
+    assert calls == ["/drug-catalog", "/orders/lookup", "/label-holds", "/label-holds/release", "/order-labels"]
+    assert "1 nhãn, 1 nhãn ghép chắc chắn" in out
     assert "1 mã có nồng độ" in out and "ĐƯỢC giữ" in out and "đã nhả" in out and "Không in nhãn nào" in out
 
 

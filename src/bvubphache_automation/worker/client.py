@@ -37,6 +37,9 @@ CLAIM_PATH = "/integrations/automation/label-holds"
 RELEASE_PATH = "/integrations/automation/label-holds/release"
 # Danh mục pha thuốc để tính ml (bản 0.9). Chỉ đọc, không có dữ liệu bệnh nhân.
 CATALOG_PATH = "/integrations/automation/drug-catalog"
+# Bản 0.9.3: cách web chia nhãn và ghép dung môi cho một đơn (docs/automation-labels/order-labels.md).
+# POST để mã đơn nằm trong thân (log kỹ thuật chỉ ghi đường dẫn, không ghi mã đơn).
+ORDER_LABELS_PATH = "/integrations/automation/order-labels"
 
 log = logging.getLogger(__name__)
 
@@ -196,6 +199,11 @@ class WorkerClient:
         """Danh mục pha thuốc (worker staging ecbabcb): {ok, items: [{id, maThuoc: [mã dược...], tenThuongMai, loai,
         dangBaoChe, donViHamLuong, nongDo, hamLuongMg (đã đổi ra mg, chỉ thuốc Active), nongDoMgMl (chỉ Active)}]}."""
         return self._call("GET", CATALOG_PATH)
+
+    def get_order_labels(self, ma_don: str) -> dict[str, Any]:
+        """Nhãn web của một đơn: {ok, maDon, labels: [{actives: [{maThuoc}], vehicle: {maThuoc} | null,
+        additives: [{maThuoc}], decisionMode, warnings: []}]}. Worker chưa có đường này thì WorkerError 404."""
+        return self._call("POST", ORDER_LABELS_PATH, {"maDon": str(ma_don)})
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""

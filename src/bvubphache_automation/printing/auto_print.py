@@ -50,7 +50,7 @@ from typing import Any, Callable, Protocol
 from ..config import LabelPrinterSection
 from ..userlog import ERROR, OK, WARN, progress, user_event
 from ..worker.client import WorkerClient, WorkerError
-from .label_rules import LabelPlan, plan_label
+from .label_rules import MULTI_VEHICLE_REASON, LabelPlan, WebLabel, plan_label
 from .order_label import OrderLabel
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,7 @@ PRINTING = "printing"  # đang gửi lệnh in (app tắt ngang thì thành UNSU
 UNSURE = "unsure"  # không rõ đã in chưa, DS kiểm tra
 WEB_OTHER = "web_other"  # web không ở trạng thái "Đợi" (Chuẩn bị, Đang pha, Hủy...): app không in, xét lại lượt sau
 STICKY = {PRINTED, WEB_PRINTED, BLOCKED, FAILED, UNSURE}
+WEB_LABELS_SECONDS = 300  # tra lại cách web chia nhãn của một đơn sau 5 phút (web có thể vừa sửa dung môi)
 MAX_ATTEMPTS = 3
 WEB_WAITING = "Đợi"  # trạng thái duy nhất app được in
 
@@ -194,6 +195,8 @@ class AutoPrinter:
         self.last_run: datetime | None = None
         self._lock = threading.Lock()
         self._recover_done = False
+        self._info_client: Any = None
+        self._info_client_tried = False
 
     @property
     def cfg(self) -> LabelPrinterSection:
@@ -241,6 +244,51 @@ class AutoPrinter:
         return self.printer_state
 
     # ------------------------------------------------------------------ một lượt
+    def cached_web_labels(self, ma_don: str) -> list[WebLabel] | None:
+        """Nhãn web đã tra của đơn (để ghép dung môi), None nếu chưa tra hoặc worker chưa trả."""
+        got = self.store.web_labels(ma_don)
+        if not got or not got[0]:
+            return None
+        labels = [WebLabel.from_worker(x) for x in got[0]]
+        return None if any(x is None for x in labels) else labels
+
+    def _refresh_web_labels(self, ma_don: str, now: datetime) -> bool:
+        """Hỏi worker cách web chia nhãn của đơn (đơn nhiều thuốc kèm dung môi). Tra lại sau WEB_LABELS_SECONDS.
+        Trả True nếu vừa lưu kết quả mới. Lỗi thì giữ nguyên, đơn vẫn để DS in tay."""
+        got = self.store.web_labels(ma_don)
+        if got is not None:
+            try:
+                age = (now - datetime.fromisoformat(got[1])).total_seconds()
+            except ValueError:
+                age = WEB_LABELS_SECONDS
+            if 0 <= age < WEB_LABELS_SECONDS:
+                return False
+        client = self._info_client
+        if client is None and not self._info_client_tried:
+            self._info_client_tried = True
+            try:
+                client = self._info_client = self._client_factory()
+            except Exception:  # noqa: BLE001
+                client = None
+        if client is None or not hasattr(client, "get_order_labels"):
+            return False
+        try:
+            data = client.get_order_labels(ma_don)
+        except WorkerError as exc:
+            if exc.status in (404, 503):
+                self.store.save_web_labels(ma_don, [], now)  # không thấy đơn / worker chưa đọc được: tra lại sau
+            log.info("Nhãn web: chưa lấy được (%s)", exc.status or exc)
+            return False
+        except Exception as exc:  # noqa: BLE001
+            log.info("Nhãn web: chưa lấy được (%s)", type(exc).__name__)
+            return False
+        labels = data.get("labels") if isinstance(data, dict) else None
+        if not isinstance(labels, list) or str(data.get("maDon") or "") != str(ma_don):
+            log.warning("Nhãn web: worker trả dữ liệu lạ, bỏ qua")
+            return False
+        self.store.save_web_labels(ma_don, labels, now)
+        return True
+
     def run_once(self) -> RoundResult:
         with self._lock:
             res = RoundResult()
@@ -265,6 +313,8 @@ class AutoPrinter:
                     except Exception:  # noqa: BLE001
                         sync_client = None
                 self.catalog_sync.maybe_sync(sync_client)
+            self._info_client = client  # dùng để hỏi nhãn web (cả khi tạm dừng, để xem trước)
+            self._info_client_tried = client is not None
             if client is not None:
                 self._report_pending(client, res, now)
 
@@ -288,7 +338,9 @@ class AutoPrinter:
                 if self.cfg.only_da_pha and not any(ln.format == "DA_PHA" for ln in lines):
                     res.waiting_da_pha += 1
                     continue
-                plan = plan_label(lines, stt, dv, now, catalog)
+                plan = plan_label(lines, stt, dv, now, catalog, self.cached_web_labels(ma_don))
+                if not plan.ok and plan.reason == MULTI_VEHICLE_REASON and self._refresh_web_labels(ma_don, now):
+                    plan = plan_label(lines, stt, dv, now, catalog, self.cached_web_labels(ma_don))
                 if plan.blocked:
                     self._block(ma_don, o, plan, client, res, now)
                     continue
@@ -374,8 +426,43 @@ class AutoPrinter:
                 if not token:
                     continue
             extra = dict(extra, claim=token)
+            if plan.from_web:
+                # Đơn nhiều nhãn: đã giữ đơn, hỏi lại web cách ghép ngay lúc này (không in theo bản tra cũ).
+                fresh_plan = self._fresh_web_plan(client, ma_don, extra, now)
+                if fresh_plan is None:
+                    self._release(client, ma_don, token)
+                    self.store.set_label_job(ma_don, MANUAL, now, reason=MULTI_VEHICLE_REASON,
+                                             detail="web chưa ghép chắc chắn dung môi lúc giữ đơn")
+                    res.manual += 1
+                    continue
+                plan = fresh_plan
             if not self._print_one(client, ma_don, plan, extra, res, now):
                 break  # máy in lỗi: dừng lượt này
+
+    def _release(self, client: WorkerClient, ma_don: str, token: str) -> None:
+        if not token:
+            return
+        try:
+            client.release_claim(ma_don, self.agent, token)
+        except Exception as exc:  # noqa: BLE001 - để worker tự hết hạn
+            log.warning("Không bỏ giữ đơn được: %s", exc)
+
+    def _fresh_web_plan(self, client: WorkerClient, ma_don: str, extra: dict, now: datetime) -> LabelPlan | None:
+        """Sau khi giữ đơn: hỏi lại worker cách web chia nhãn, dựng lại nhãn. Chỉ trả về khi mọi nhãn đều ghép chắc
+        chắn; còn lại None (không in, nhả giữ)."""
+        try:
+            data = client.get_order_labels(ma_don)
+        except Exception as exc:  # noqa: BLE001
+            log.info("Nhãn web lúc giữ đơn: chưa lấy được (%s)", type(exc).__name__)
+            return None
+        labels = data.get("labels") if isinstance(data, dict) else None
+        if not isinstance(labels, list) or not labels or str(data.get("maDon") or "") != str(ma_don):
+            return None
+        self.store.save_web_labels(ma_don, labels, now)
+        web = self.cached_web_labels(ma_don)
+        plan = plan_label(self.store.label_lines(ma_don), extra.get("stt") or "", extra.get("dv"), now,
+                          self.catalog(), web)
+        return plan if plan.ok and plan.from_web and plan.source == "DA_PHA" else None
 
     def _claim(self, client: WorkerClient, ma_don: str, res: RoundResult, now: datetime) -> str:
         """Giữ đơn trên worker. Trả về holdId khi worker trả lời rõ ràng là đã giữ (allowed true, đúng holdId);
@@ -441,7 +528,7 @@ class AutoPrinter:
         job = self.store.label_job(ma_don)
         attempts = int(job["attempts"]) if job is not None else 0
         self.store.set_label_job(ma_don, PRINTING, now, labels=len(plan.labels))
-        progress(f"Đang in nhãn đơn {ma_don}")
+        progress("Đang in nhãn một đơn")
         try:
             self.sink.print_labels(plan.labels)
         except NothingPrintedError as exc:

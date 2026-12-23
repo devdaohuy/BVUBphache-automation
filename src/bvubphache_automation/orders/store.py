@@ -105,6 +105,12 @@ CREATE TABLE IF NOT EXISTS label_input (
     dich_vu INTEGER,                 -- 1 dịch vụ, 0 BHYT, NULL chưa chọn
     updated_at TEXT NOT NULL
 );
+-- Cách web chia nhãn / ghép dung môi cho đơn nhiều thuốc kèm dung môi (bản 0.9.3). Mỗi mã đơn một dòng.
+CREATE TABLE IF NOT EXISTS web_labels (
+    ma_don TEXT PRIMARY KEY,
+    labels_json TEXT NOT NULL,       -- danh sách nhãn worker trả ([] = worker chưa có / chưa ghép)
+    checked_at TEXT NOT NULL
+);
 -- Sổ in nhãn của app: chống in lại một đơn, ghi đơn bị chặn / cần in tay. Mỗi mã đơn một dòng.
 CREATE TABLE IF NOT EXISTS label_jobs (
     ma_don TEXT PRIMARY KEY,
@@ -510,6 +516,30 @@ class OrderStore:
                 for r in self._conn.execute(f"SELECT * FROM label_input WHERE ma_don IN ({marks})", chunk):
                     out[r["ma_don"]] = (r["stt"], None if r["dich_vu"] is None else bool(r["dich_vu"]))
         return out
+
+    def save_web_labels(self, ma_don: str, labels: list[Any], now: datetime | None = None) -> None:
+        stamp = (now or datetime.now()).isoformat(timespec="seconds")
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO web_labels(ma_don, labels_json, checked_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(ma_don) DO UPDATE SET labels_json = excluded.labels_json, checked_at = excluded.checked_at",
+                (str(ma_don), json.dumps(labels, ensure_ascii=False), stamp),
+            )
+            self.revision += 1
+
+    def web_labels(self, ma_don: str) -> tuple[list[Any], str] | None:
+        """(danh sách nhãn worker trả, lúc tra) hoặc None nếu chưa tra."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT labels_json, checked_at FROM web_labels WHERE ma_don = ?", (str(ma_don),)
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            labels = json.loads(row["labels_json"] or "[]")
+        except ValueError:
+            labels = []
+        return (labels if isinstance(labels, list) else []), row["checked_at"]
 
     def label_jobs(self, ma_dons: Iterable[str]) -> dict[str, sqlite3.Row]:
         codes = [m for m in dict.fromkeys(ma_dons) if m]

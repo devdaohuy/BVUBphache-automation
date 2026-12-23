@@ -6,6 +6,10 @@ Web làm tròn hàm lượng và số ml một chữ số thập phân (Math.rou
 
 Thuốc không có trong danh mục, hoặc danh mục không có nồng độ (dung môi, ô trống): app để trống ô ml, không đoán.
 
+Lưu ý quan trọng trên nhãn (anh Huy 23/12, giống nhãn web): dòng "[!]" = ThongTinNhan (khi HienThiThongTinNhan khác
+0), dòng "[*]" = BaoQuanSauPhaChe (khi HienThiBaoQuanSauPhaChe khác 0), lấy ở dòng danh mục của thuốc chính.
+Worker chưa trả hai cột này thì phần Lưu ý để trống như trước.
+
 Nguồn (anh chốt 23/12): lấy qua worker để đồng bộ trực tiếp với web: GET /integrations/automation/drug-catalog
 (worker staging ecbabcb). App tải lại mỗi 10 phút và lưu bản tải gần nhất vào file dưới đây.
 Bản lưu quá 24 giờ (worker không trả lời lâu) thì không dùng nữa: ô ml để trống.
@@ -65,6 +69,17 @@ class CatalogEntry:
     ham_luong_mg: float | None  # hàm lượng một lọ đã đổi ra mg (đơn vị g -> x1000)
     nong_do: float | None  # mg/ml sau pha; None = không có (dung môi, ô trống)
     dang_bao_che: str = ""
+    thong_tin_nhan: str = ""  # "Sử dụng trong 24 giờ kể từ lúc pha" (đã bỏ khi danh mục tắt hiển thị)
+    bao_quan: str = ""  # "Bảo quản từ 2 - 8°C" (đã bỏ khi danh mục tắt hiển thị)
+
+    def label_notes(self) -> tuple[str, ...]:
+        """Các dòng Lưu ý quan trọng in trên nhãn, theo thứ tự nhãn web."""
+        notes = []
+        if self.thong_tin_nhan:
+            notes.append(f"[!]{self.thong_tin_nhan}")
+        if self.bao_quan:
+            notes.append(f"[*]{self.bao_quan}")
+        return tuple(notes)
 
 
 @dataclass
@@ -102,14 +117,26 @@ class DrugCatalog:
             if nd is not None and nd <= 0:
                 nd = None
             entry = CatalogEntry(ma, str(raw.get("dm_id") or ""), str(raw.get("ten_thuong_mai") or ""), mg, nd,
-                                 str(raw.get("dang_bao_che") or ""))
+                                 str(raw.get("dang_bao_che") or ""),
+                                 _note(raw.get("thong_tin_nhan"), raw.get("hien_thi_thong_tin_nhan")),
+                                 _note(raw.get("bao_quan"), raw.get("hien_thi_bao_quan")))
             old = entries.get(ma)
-            if old is not None and (old.nong_do, old.ham_luong_mg) != (entry.nong_do, entry.ham_luong_mg):
+            if old is not None and (old.nong_do, old.ham_luong_mg, old.label_notes()) != (
+                entry.nong_do, entry.ham_luong_mg, entry.label_notes()
+            ):
                 conflict.add(ma)  # một mã dược hai dòng khác nhau: không dùng mã này
             entries[ma] = entry
         for ma in conflict:
             entries.pop(ma, None)
         return cls(entries, str(data.get("source") or ""), str(data.get("read_at") or ""))
+
+
+def _note(text: Any, show: Any) -> str:
+    """Chữ Lưu ý của danh mục: bỏ khi cờ hiển thị là 0 (như web: thiếu cờ thì coi như hiện), bỏ "null"."""
+    if show is False or (show is not None and not isinstance(show, bool) and _num(show) == 0):
+        return ""
+    value = " ".join(str(text or "").split())
+    return "" if value.lower() in ("", "null", "none") else value
 
 
 def from_worker(data: Any, now: datetime) -> dict[str, Any]:
@@ -132,6 +159,8 @@ def from_worker(data: Any, now: datetime) -> dict[str, Any]:
                 "ma_thuoc": ma.strip(), "dm_id": raw.get("id"), "ten_thuong_mai": raw.get("tenThuongMai"),
                 "ham_luong_mg": raw.get("hamLuongMg"), "don_vi_ham_luong": "mg", "nong_do": raw.get("nongDoMgMl"),
                 "dang_bao_che": raw.get("dangBaoChe"),
+                "thong_tin_nhan": raw.get("thongTinNhan"), "hien_thi_thong_tin_nhan": raw.get("hienThiThongTinNhan"),
+                "bao_quan": raw.get("baoQuanSauPhaChe"), "hien_thi_bao_quan": raw.get("hienThiBaoQuanSauPhaChe"),
             })
     return {"source": "worker", "read_at": now.astimezone().isoformat(timespec="seconds"), "items": items}
 
