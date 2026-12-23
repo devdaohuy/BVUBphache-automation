@@ -19,8 +19,9 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   - 29 test mới cho từng trường hợp: trả lời lạ của web, web đã in, web đổi trạng thái, mất mạng ở lượt tra đầu hay
     lượt tra lại, khoa tắt (kể cả tắt giữa lượt), khoa lạ, tạm dừng giữa lượt, app tắt mở lại, chạy lại theo lịch,
     gửi lại cùng file, in xong nhưng báo web lỗi, lỗi máy in giữa chừng, đơn nhiều nhãn in dở, hai lượt chạy chồng.
-  - **Giữ đơn trên worker** ngay trước khi in (`require_claim = true`, mặc định): app chỉ in khi worker trả lời rõ
-    `claimed: true` kèm `claimToken`, gửi token cùng báo in, bỏ giữ khi chắc chắn chưa in gì. Worker chưa có bước giữ
+  - **Giữ đơn trên worker** ngay trước khi in (`require_claim = true`, mặc định): `POST /label-holds` với holdId
+    app tự tạo; app chỉ in khi worker trả 200, `allowed: true` và đúng holdId. Báo in cùng tên máy thì worker tự nhả;
+    app nhả (`/label-holds/release`) khi chắc chắn chưa in gì. Worker chưa có bước giữ
     đơn (404), lỗi, trả lời lạ: không in. Yêu cầu phía worker: `docs/automation-labels/worker-claim.md` (đang làm trên
     worker bản thử). Nút in trên web cũng phải tôn trọng việc giữ đơn thì mới đóng hẳn rủi ro in hai nhãn.
 - **Số ml cần rút** trên nhãn = hàm lượng (mg) / nồng độ (mg/ml) của danh mục pha thuốc (anh Huy 23/12). Khớp thuốc

@@ -1,5 +1,16 @@
 # Worker: giữ đơn trước khi in nhãn (yêu cầu cho worker bản thử, 23/12/2026)
 
+> Cập nhật 23/12 10:00: worker bản thử đang làm theo hợp đồng dưới đây (nhánh feature/label-print-hold, migration 0096,
+> biến LABEL_HOLD_ENABLED chỉ bật ở staging). App 0.9 gọi đúng hợp đồng này:
+> - `POST /integrations/automation/label-holds` `{maDon, agent, holdId}`: holdId do app tạo (16-64 ký tự
+>   `A-Za-z0-9_-`), agent chỉ gồm `A-Za-z0-9_.-`. Được giữ: HTTP 200 `{ok: true, allowed: true, holdId, expiresAt,
+>   remainingSeconds}`. Không: 409/404/503/400 `{allowed: false, reason}` với reason `printed`, `not_printable`, `held`,
+>   `unknown_result`, `not_held`, `not_found`, `disabled`, `invalid`, `error`.
+> - `POST /integrations/automation/label-holds/release` `{maDon, agent, holdId}`: nhả khi chắc chắn chưa in.
+> - `/printed` với cùng agent: worker tự nhả lần giữ trong cùng batch ghi lần in.
+> - App chỉ in khi HTTP 200, `allowed === true` và `holdId` trùng holdId app gửi. Mọi trường hợp khác: không in.
+> Các mục 1-3 bên dưới là đề xuất ban đầu (đường /orders/claim), giữ lại để đối chiếu.
+
 Lý do (anh Huy 23/12): **không bao giờ in dư nhãn**, in dư thì pha hai lần, mất thuốc. App 0.9 đã tra web ngay trước
 khi in, nhưng giữa lúc tra và lúc in vẫn có vài giây hở: nếu DS bấm in trên web đúng lúc đó thì ra hai nhãn. Cần một
 bước "giữ đơn" nguyên tử trên worker, cả app lẫn nút in trên web đều tôn trọng.

@@ -58,18 +58,20 @@ class Client:
     claims = None
     released = None
 
-    def claim_order(self, ma_don, agent="", ttl_seconds=120):
+    def claim_order(self, ma_don, agent, hold_id):
         self.claims = (self.claims or []) + [ma_don]
+        self.hold_ids = getattr(self, "hold_ids", []) + [hold_id]
+        self.claim_agent = agent
         answer = getattr(self, "claim_answer", None)
         if isinstance(answer, Exception):
             raise answer
         if answer is not None:
             return answer
-        return {"claimed": True, "claimToken": f"tok-{ma_don}"}
+        return {"ok": True, "allowed": True, "holdId": hold_id, "remainingSeconds": 120}
 
-    def release_claim(self, ma_don, token):
-        self.released = (self.released or []) + [(ma_don, token)]
-        return {"ok": True}
+    def release_claim(self, ma_don, agent, hold_id):
+        self.released = (self.released or []) + [(ma_don, agent, hold_id)]
+        return {"ok": True, "released": True}
 
 
 class Sink:
@@ -627,12 +629,15 @@ def test_web_verdict_rules():
 
 @pytest.mark.parametrize("answer", [
     WorkerError("Không tìm thấy", status=404),  # worker chưa có bước giữ đơn
+    WorkerError("worker báo lỗi 409", status=409, data={"allowed": False, "reason": "held"}),  # đang có lần giữ khác
+    WorkerError("worker báo lỗi 409", status=409, data={"allowed": False, "reason": "unknown_result"}),
+    WorkerError("worker báo lỗi 503", status=503, data={"allowed": False, "reason": "disabled"}),
     WorkerError("mất mạng"),
     TimeoutError("hết thời gian"),
-    {"claimed": False, "reason": "held"},  # DS đang in trên web
-    {"claimed": True},  # thiếu token
-    {"claimed": True, "claimToken": ""},
-    {"claimed": "true", "claimToken": "x"},  # không phải True thật
+    {"ok": True, "allowed": False},
+    {"ok": True, "allowed": True},  # thiếu holdId
+    {"ok": True, "allowed": True, "holdId": "của-máy-khác-1234567"},  # không đúng holdId app gửi
+    {"ok": True, "allowed": "true"},  # không phải True thật
     {},
     "lạ",
 ])
@@ -648,20 +653,25 @@ def test_print_only_when_claim_is_clearly_granted(store, answer):
 def test_claim_refused_as_printed_or_not_waiting(store):
     code = only_one(store)
     c = Client()
-    c.claim_answer = {"claimed": False, "reason": "printed"}
+    c.claim_answer = WorkerError("409", status=409, data={"allowed": False, "reason": "printed"})
     printer(store, c, Sink()).run_once()
     assert store.label_job(code)["state"] == ap.WEB_PRINTED
+    c.claim_answer = WorkerError("409", status=409, data={"allowed": False, "reason": "not_printable"})
+    store.clear_label_job(code)
+    printer(store, c, Sink()).run_once()
+    assert store.label_job(code)["state"] == ap.WEB_OTHER
 
 
-def test_claim_token_is_sent_with_report_and_released_on_safe_failure(store):
+def test_hold_released_on_safe_failure_and_same_agent_reports(store):
     code = only_one(store)
     c, sink = Client(), Sink(fail=1)
-    p = printer(store, c, sink)
-    p.run_once()  # lỗi trước khi gửi xuống máy in: bỏ giữ đơn
-    assert c.released == [(code, f"tok-{code}")]
-    p.run_once()  # lần sau in được
-    sent = [i for items, _ in c.reports for i in items]
-    assert sent and sent[0]["claimToken"] == f"tok-{code}"
+    p = printer(store, c, sink, cfg=lp(agent_name="Q9BH1 DUOCHC15 (máy treo)"))
+    p.run_once()  # lỗi trước khi gửi xuống máy in: nhả giữ đơn
+    assert c.released == [(code, c.claim_agent, c.hold_ids[0])]
+    assert c.claim_agent == "Q9BH1-DUOCHC15--m-y-treo-"  # chỉ chữ không dấu, số, _ . -
+    p.run_once()  # lần sau in được, mỗi lần giữ một holdId mới
+    assert len(set(c.hold_ids)) == 2 and all(16 <= len(h) <= 64 for h in c.hold_ids)
+    assert c.reports and c.reports[0][1] == c.claim_agent  # báo in cùng tên máy để worker nhả đúng lần giữ
 
 
 def test_mid_print_error_does_not_release_claim(store):
@@ -680,14 +690,21 @@ def test_require_claim_off_skips_claim(store):
 
 def test_client_claim_payload():
     calls = []
+    answers = [(200, b'{"ok": true, "allowed": true, "holdId": "h1234567890abcdef"}'),
+               (409, b'{"ok": false, "allowed": false, "reason": "printed", "error": "x"}'),
+               (200, b'{"ok": true, "allowed": false, "released": true}')]
 
     def transport(method, url, headers, body, timeout):
         calls.append((url, json.loads(body)))
-        return 200, b'{"claimed": true, "claimToken": "abc"}'
+        return answers[len(calls) - 1]
 
     client = WorkerClient("https://w.example.dev", "k" * 40, transport=transport)
-    assert client.claim_order("9900000001", "MAY", ttl_seconds=999)["claimToken"] == "abc"
+    assert client.claim_order("9900000001", "MAY", "h1234567890abcdef")["allowed"] is True
     url, body = calls[0]
-    assert url.endswith("/integrations/automation/orders/claim") and body["ttlSeconds"] == 120 and body["agent"] == "MAY"
-    client.release_claim("9900000001", "abc")
-    assert calls[1][0].endswith("/orders/release") and calls[1][1]["claimToken"] == "abc"
+    assert url.endswith("/integrations/automation/label-holds") and body == {
+        "maDon": "9900000001", "agent": "MAY", "holdId": "h1234567890abcdef"}
+    with pytest.raises(WorkerError) as e:
+        client.claim_order("9900000001", "MAY", "h1234567890abcdef")
+    assert e.value.status == 409 and e.value.data["reason"] == "printed"
+    client.release_claim("9900000001", "MAY", "h1234567890abcdef")
+    assert calls[2][0].endswith("/label-holds/release") and calls[2][1]["holdId"] == "h1234567890abcdef"

@@ -23,8 +23,9 @@ trên web) còn hơn in hai lần. Cụ thể:
 - Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa có gì gửi xuống máy in (lỗi trước StartDoc của nhãn đầu tiên). Lỗi
   giữa chừng thì đơn thành "chưa rõ", DS kiểm tra rồi mới xét lại.
 - Một lượt in một lúc (khóa trong app), một app một máy (instance_lock).
-- Giữ đơn trên worker ngay trước khi in (require_claim, mặc định bật): chỉ in khi worker trả lời rõ "claimed: true" kèm
-  claimToken. Worker chưa có bước giữ đơn (404), lỗi, trả lời lạ: không in. Xem docs/automation-labels/worker-claim.md.
+- Giữ đơn trên worker ngay trước khi in (require_claim, mặc định bật): chỉ in khi worker trả 200, allowed true, đúng
+  holdId app gửi. Worker chưa có bước giữ đơn (404), từ chối, lỗi, trả lời lạ: không in. Báo đã in thì worker tự nhả;
+  lỗi trước khi gửi xuống máy in thì app nhả; lỗi giữa chừng thì để hết hạn (worker ghi "chưa rõ", web hỏi DS).
 
 In tự động tắt ([label_printer] enabled = false, hoặc DS bấm "Tạm dừng" trong trang In nhãn): vẫn dựng nhãn để xem
 trước, không in, không báo web. Máy in DS chọn trong app và công tắc trong app được ưu tiên hơn config.toml.
@@ -36,6 +37,8 @@ Log kỹ thuật chỉ ghi số đếm, không ghi mã đơn hay tên bệnh nh�
 from __future__ import annotations
 
 import logging
+import re
+import secrets
 import socket
 import threading
 from dataclasses import dataclass, field, replace
@@ -182,7 +185,8 @@ class AutoPrinter:
         self._last_problem = ""
         self._now = now
         self.worker_host = worker_host
-        self.agent = cfg.agent_name or _computer_name()
+        # Worker chỉ nhận tên máy gồm chữ không dấu, số, "_", ".", "-" (tối đa 64); cùng tên cho giữ đơn và báo in.
+        self.agent = re.sub(r"[^A-Za-z0-9_.-]", "-", cfg.agent_name or _computer_name())[:64] or "may-treo"
         self.last_result: RoundResult | None = None
         self.last_run: datetime | None = None
         self._lock = threading.Lock()
@@ -364,36 +368,39 @@ class AutoPrinter:
                 break  # máy in lỗi: dừng lượt này
 
     def _claim(self, client: WorkerClient, ma_don: str, res: RoundResult, now: datetime) -> str:
-        """Giữ đơn trên worker. Trả về claimToken khi worker trả lời rõ ràng là đã giữ; còn lại "" (không in)."""
+        """Giữ đơn trên worker. Trả về holdId khi worker trả lời rõ ràng là đã giữ (allowed true, đúng holdId);
+        còn lại "" (không in)."""
+        hold_id = secrets.token_urlsafe(24)
         try:
-            ans = client.claim_order(ma_don, self.agent)
+            ans = client.claim_order(ma_don, self.agent, hold_id)
         except WorkerError as exc:
-            res.waiting_web += 1
-            if getattr(exc, "status", 0) == 404:
-                res.error = "worker chưa có bước giữ đơn nên app chưa in (an toàn: không in khi chưa giữ được đơn)"
+            reason = str(exc.data.get("reason") or "") if isinstance(getattr(exc, "data", None), dict) else ""
+            if reason == "printed":
+                self.store.set_label_job(ma_don, WEB_PRINTED, now, reason="Web báo đã in nhãn", detail="khi giữ đơn")
+                res.web_printed += 1
+            elif reason == "not_printable":
+                self.store.set_label_job(ma_don, WEB_OTHER, now, reason="Web không ở trạng thái chờ in",
+                                         detail="khi giữ đơn")
+                res.web_other += 1
             else:
-                res.error = res.error or f"không giữ được đơn trên worker, chưa in: {exc}"
+                # held (đang có lần giữ khác), unknown_result (lần giữ trước chưa báo kết quả), disabled, 404, lỗi:
+                # không in, lượt sau xét lại.
+                res.waiting_web += 1
+                if exc.status == 404 and not reason:
+                    res.error = "worker chưa có bước giữ đơn nên app chưa in (an toàn: không in khi chưa giữ được đơn)"
+                elif reason == "unknown_result":
+                    res.error = res.error or "lần giữ trước chưa báo kết quả, DS kiểm tra máy in rồi in trên web"
+                else:
+                    res.error = res.error or f"không giữ được đơn trên worker, chưa in: {exc}"
             return ""
         except Exception as exc:  # noqa: BLE001
             res.waiting_web += 1
             res.error = res.error or f"không giữ được đơn trên worker, chưa in: {exc}"
             return ""
-        if not isinstance(ans, dict):
-            res.waiting_web += 1
-            res.error = res.error or "worker trả lời giữ đơn không rõ, chưa in"
-            return ""
-        token = ans.get("claimToken")
-        if ans.get("claimed") is True and isinstance(token, str) and token.strip():
-            return token.strip()
-        reason = str(ans.get("reason") or "")
-        if reason == "printed":
-            self.store.set_label_job(ma_don, WEB_PRINTED, now, reason="Web báo đã in nhãn", detail="khi giữ đơn")
-            res.web_printed += 1
-        elif reason == "not_waiting":
-            self.store.set_label_job(ma_don, WEB_OTHER, now, reason="Web không ở trạng thái Đợi", detail="khi giữ đơn")
-            res.web_other += 1
-        else:
-            res.waiting_web += 1  # đang có người khác giữ (in trên web), hoặc trả lời lạ: lượt sau xét lại
+        if isinstance(ans, dict) and ans.get("allowed") is True and ans.get("holdId") == hold_id:
+            return hold_id
+        res.waiting_web += 1
+        res.error = res.error or "worker trả lời giữ đơn không rõ, chưa in"
         return ""
 
     def _judge(self, ma_don: str, info: Any, res: RoundResult, now: datetime) -> bool:
@@ -431,7 +438,7 @@ class AutoPrinter:
             # Chắc chắn chưa có gì xuống máy in: bỏ giữ đơn, được thử lại, tối đa MAX_ATTEMPTS lần.
             if extra.get("claim"):
                 try:
-                    client.release_claim(ma_don, extra["claim"])
+                    client.release_claim(ma_don, self.agent, extra["claim"])
                 except Exception as rel_exc:  # noqa: BLE001 - để worker tự hết hạn
                     log.warning("Không bỏ giữ đơn được: %s", rel_exc)
             attempts += 1
@@ -474,8 +481,6 @@ class AutoPrinter:
                 item["ttPhaChe"] = extra["stt"]
             if extra.get("dv") is not None:
                 item["dichVu"] = bool(extra["dv"])
-            if extra.get("claim"):
-                item["claimToken"] = extra["claim"]
             items.append(item)
         try:
             client.report_printed(items, self.agent)

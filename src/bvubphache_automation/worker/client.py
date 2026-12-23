@@ -31,9 +31,10 @@ LOOKUP_BATCH = 500  # worker nhận tối đa 500 mã mỗi lần
 # (source = "automation_app") thì web hiện đơn đã in. Gửi lại cùng mã đơn + giờ in không sao.
 PRINTED_PATH = "/integrations/automation/printed"
 PRINT_SOURCE = "automation_app"
-# Giữ đơn trước khi in (bản 0.9, docs/automation-labels/worker-claim.md). Worker chưa có thì trả 404: app không in.
-CLAIM_PATH = "/integrations/automation/orders/claim"
-RELEASE_PATH = "/integrations/automation/orders/release"
+# Giữ đơn trước khi in (bản 0.9, worker staging nhánh feature/label-print-hold, migration 0096). App tự tạo holdId.
+# Worker chỉ cho in khi HTTP 200 và allowed === true; mọi lỗi đều là không được in.
+CLAIM_PATH = "/integrations/automation/label-holds"
+RELEASE_PATH = "/integrations/automation/label-holds/release"
 # Danh mục pha thuốc để tính ml (bản 0.9). Chỉ đọc, không có dữ liệu bệnh nhân.
 CATALOG_PATH = "/integrations/automation/catalog"
 
@@ -43,9 +44,10 @@ log = logging.getLogger(__name__)
 class WorkerError(Exception):
     """Lỗi khi gọi worker. status = mã HTTP (0 nếu không kết nối được)."""
 
-    def __init__(self, message: str, status: int = 0):
+    def __init__(self, message: str, status: int = 0, data: Any = None):
         super().__init__(message)
         self.status = status
+        self.data = data if isinstance(data, dict) else {}  # thân trả lời của worker (nếu có), ví dụ reason
 
 
 def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float) -> tuple[int, bytes]:
@@ -147,7 +149,7 @@ class WorkerClient:
         )
         if error_msg:
             info["error"] = error_msg
-            raise WorkerError(error_msg, status)
+            raise WorkerError(error_msg, status, data)
         return data
 
     def create_import_job(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -181,16 +183,14 @@ class WorkerClient:
             payload["agent"] = agent
         return self._call("POST", PRINTED_PATH, payload)
 
-    def claim_order(self, ma_don: str, agent: str = "", ttl_seconds: int = 120) -> dict[str, Any]:
-        """Giữ một đơn để in nhãn. Trả về dict của worker: {claimed, claimToken, until} hoặc {claimed: false, reason}."""
-        payload: dict[str, Any] = {"maDon": str(ma_don), "ttlSeconds": max(10, min(120, int(ttl_seconds)))}
-        if agent:
-            payload["agent"] = agent
-        return self._call("POST", CLAIM_PATH, payload)
+    def claim_order(self, ma_don: str, agent: str, hold_id: str) -> dict[str, Any]:
+        """Giữ một đơn để in nhãn (khoảng 2 phút). 200: {ok, allowed: true, holdId, expiresAt, remainingSeconds}.
+        Không giữ được: worker trả 409/404/503 kèm {allowed: false, reason}, client raise WorkerError (data = thân)."""
+        return self._call("POST", CLAIM_PATH, {"maDon": str(ma_don), "agent": agent, "holdId": hold_id})
 
-    def release_claim(self, ma_don: str, token: str) -> dict[str, Any]:
-        """Bỏ giữ đơn (chỉ khi chắc chắn chưa in gì)."""
-        return self._call("POST", RELEASE_PATH, {"maDon": str(ma_don), "claimToken": token})
+    def release_claim(self, ma_don: str, agent: str, hold_id: str) -> dict[str, Any]:
+        """Nhả giữ đơn (chỉ khi chắc chắn chưa in gì). Báo đã in (/printed) thì worker tự nhả."""
+        return self._call("POST", RELEASE_PATH, {"maDon": str(ma_don), "agent": agent, "holdId": hold_id})
 
     def get_catalog(self) -> dict[str, Any]:
         """Danh mục pha thuốc: {items: [{maThuoc, dmPhaThuocId, tenThuongMai, hamLuongMg, donViHamLuong, nongDo,
