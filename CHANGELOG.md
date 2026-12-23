@@ -9,6 +9,12 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   dạng app cửa sổ trước đây chỉ ghi vào log). Ghi ra file thì vẫn như cũ.
 - Nhật ký dược sĩ (mục "Việc gần đây", file nhat-ky) không ghi mã đơn ở các dòng in nhãn nữa; mã đơn xem ở trang
   In nhãn.
+- Trang In nhãn: thêm cột **STT** (số thứ tự đơn trong ngày, 1 = đơn đầu tiên), **Phân loại** ("Yêu cầu" khi đơn chỉ
+  có trong file Yêu cầu pha, "Đã pha" khi đã có trong file Đã pha) và **Ngày y lệnh** đúng như trong file Excel
+  (dd/mm/yyyy giờ:phút:giây). Cột STT cũ đổi tên thành "STT pha chế". Có thanh kéo ngang cho màn hình nhỏ.
+- Quy tắc Yêu cầu / Đã pha (anh Huy 23/12) trong kho đơn của app: đơn Yêu cầu pha là hàng đợi, đơn Đã pha cập nhật chính
+  đơn yêu cầu cùng mã đơn (chưa có thì thành đơn mới). Thông tin đơn (khoa, bệnh nhân, ngày y lệnh) lấy từ dòng Đã pha
+  nếu có. Nhập lại file Yêu cầu pha mà đơn đã có Đã pha thì không cập nhật, không thêm dòng vào đơn đó.
 
 ### Bản 0.9.1
 - Sửa lỗi bản 0.9.0: lệnh `--check-worker` (và `--list-printers`) dừng với UnicodeEncodeError khi in tiếng Việt ra

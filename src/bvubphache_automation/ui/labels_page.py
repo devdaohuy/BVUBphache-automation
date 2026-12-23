@@ -81,24 +81,31 @@ class LabelsPage(_StorePage):
         side.pack(side="right", fill="y", padx=(12, 0))  # đóng gói trước bảng để khung bên phải không bị bóp
         table = Card(body, padding=0)
         table.pack(side="left", fill="both", expand=True)
-        cols = ("ma_don", "khoa", "ten", "thuoc", "stt", "loai", "trang_thai")
+        # STT: số thứ tự đơn trong ngày (1 = đơn app thấy đầu tiên), như cột STT của file Excel.
+        # Phân loại: "Đã pha" khi đơn đã có trong file Đã pha, chưa có thì "Yêu cầu" (đơn đang đợi).
+        cols = ("so_tt", "ma_don", "phan_loai", "ngay_y_lenh", "khoa", "ten", "thuoc", "stt", "loai", "trang_thai")
         self.tree = ttk.Treeview(table.body, columns=cols, show="headings", selectmode="browse")
         for col, text, width, stretch in (
-            ("ma_don", "Mã đơn", 105, False),
-            ("khoa", "Khoa", 120, True),
-            ("ten", "Bệnh nhân", 120, True),
-            ("thuoc", "Thuốc trên nhãn", 150, True),
-            ("stt", "STT", 45, False),
-            ("loai", "Loại", 70, False),
-            ("trang_thai", "Trạng thái", 200, True),
+            ("so_tt", "STT", 40, False),
+            ("ma_don", "Mã đơn", 100, False),
+            ("phan_loai", "Phân loại", 72, False),
+            ("ngay_y_lenh", "Ngày y lệnh", 118, False),
+            ("khoa", "Khoa", 110, True),
+            ("ten", "Bệnh nhân", 110, True),
+            ("thuoc", "Thuốc trên nhãn", 140, True),
+            ("stt", "STT pha chế", 78, False),
+            ("loai", "Loại", 62, False),
+            ("trang_thai", "Trạng thái", 190, True),
         ):
             self.tree.heading(col, text=text, anchor="w")
             self.tree.column(col, width=width, stretch=stretch, anchor="w", minwidth=40)
         for tone, (fg, bg) in theme.TONES.items():
             self.tree.tag_configure(tone, foreground=fg)
         ys = ttk.Scrollbar(table.body, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=ys.set)
+        xs = ttk.Scrollbar(table.body, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
         ys.pack(side="right", fill="y")
+        xs.pack(side="bottom", fill="x")  # màn hình nhỏ (1024x768) vẫn kéo ngang xem đủ cột
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._on_select())
         for seq in ("<KeyPress>", "<ButtonPress-1>", "<MouseWheel>"):
@@ -383,8 +390,9 @@ class LabelsPage(_StorePage):
         self.tree.delete(*self.tree.get_children())
         self._rows.clear()
         self._plans.clear()
-        for o in orders:
+        for index, o in enumerate(orders):
             ma_don = o["ma_don"]
+            so_tt = len(orders) - index  # danh sách mới trước: đơn đầu tiên trong ngày là số 1
             stt, dv = inputs.get(ma_don, ("", None))
             lines = store.label_lines(ma_don)
             plan = plan_label(lines, stt, dv, day, catalog)
@@ -404,7 +412,10 @@ class LabelsPage(_StorePage):
             thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
             loai = "" if dv is None else ("Dịch vụ" if dv else "BHYT")
             self._rows[ma_don] = {"order": o, "job": job, "stt": stt, "dv": dv, "text": text}
-            self.tree.insert("", "end", iid=ma_don, values=(ma_don, o["khoa"], o["ten_bn"], thuoc, stt, loai, text),
+            phan_loai = "Đã pha" if o.get("dp_lines") else "Yêu cầu"
+            self.tree.insert("", "end", iid=ma_don,
+                             values=(so_tt, ma_don, phan_loai, o.get("ngay_y_lenh_text") or "", o["khoa"], o["ten_bn"],
+                                     thuoc, stt, loai, text),
                              tags=(tone,))
         if keep and keep in self._rows:
             self.tree.selection_set(keep)
