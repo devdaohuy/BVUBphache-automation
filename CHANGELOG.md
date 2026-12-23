@@ -4,7 +4,7 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
-### Bản 0.9.3 (nhánh thử)
+### Bản 0.9.3
 - **Đơn nhiều thuốc kèm dung môi (2 nhãn trở lên) in được** (anh Huy 23/12): app hỏi worker cách web chia nhãn và
   ghép dung môi cho đơn (`POST /integrations/automation/order-labels`, xem docs/automation-labels/order-labels.md),
   rồi in đúng theo đó: mỗi thuốc một nhãn, mỗi nhãn một chai/túi dung môi web đã chọn. Một lần giữ đơn, một lần in,
