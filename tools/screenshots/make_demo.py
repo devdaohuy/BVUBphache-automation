@@ -68,6 +68,7 @@ st = SettingsStore(demo / "data" / "settings.json")
 for k in KHOA:
     st.add_khoa(k)
     st.set_auto_print(k, k != KHOA[1])
+st.set_printer_name("SATO WS408 SZPL")  # máy in giả: shoot.py thay phần hỏi Windows bằng trạng thái giả
 print("web_status:", len(found), "found,", len(missing), "missing")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")

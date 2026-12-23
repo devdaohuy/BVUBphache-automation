@@ -44,6 +44,12 @@ class PrinterError(Exception):
     """Không in được (không có máy in, sai tên, lỗi driver...)."""
 
 
+class NothingPrintedError(PrinterError):
+    """Lỗi xảy ra trước khi gửi gì xuống máy in (chưa StartDoc): chắc chắn chưa có nhãn nào ra, thử lại được.
+
+    Lỗi sau StartDoc là PrinterError thường hoặc lỗi khác: không biết nhãn đã ra chưa, app không tự in lại."""
+
+
 @dataclass
 class PaperInfo:
     id: int
@@ -177,7 +183,36 @@ class GdiLabelPrinter:
         return info
 
     def print_label(self, ops: list[DrawOp], geo: LabelGeometry, doc_name: str, copies: int = 1) -> PrintJobResult:
+        try:
+            dc, res = self._prepare(doc_name, copies)
+        except NothingPrintedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - mọi lỗi trước StartDoc: chưa có gì gửi xuống máy in
+            raise NothingPrintedError(str(exc) or type(exc).__name__) from exc
+        try:
+            dc.StartDoc(doc_name)
+            dc.StartPage()
+            dc.SetBkMode(TRANSPARENT)
+            painter = _Painter(dc, self._win32ui, res.dpi_x, res.dpi_y, self._off[0], self._off[1], self.font_name,
+                               self.offset_x_mm, self.offset_y_mm)
+            for op in ops:
+                painter.draw(op)
+            dc.EndPage()
+            dc.EndDoc()
+            return res
+        except Exception:
+            try:
+                dc.AbortDoc()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        finally:
+            dc.DeleteDC()
+
+    def _prepare(self, doc_name: str, copies: int):
+        """Mở máy in, chỉnh khổ giấy, tạo DC. Chưa gửi gì xuống máy in."""
         win32print, win32ui, win32gui = _require_windows()
+        self._win32ui = win32ui
         info = self.check()
         paper = find_paper(info.papers, self.paper_name) if self.paper_name else None
 
@@ -220,23 +255,11 @@ class GdiLabelPrinter:
                 "In nhãn \"%s\" ra %s, khổ %s, %sx%s dpi, vùng in %s mm, lề cứng %s mm",
                 doc_name, res.printer, res.paper, dpi_x, dpi_y, res.printable_mm, res.offset_mm,
             )
-            dc.StartDoc(doc_name)
-            dc.StartPage()
-            dc.SetBkMode(TRANSPARENT)
-            painter = _Painter(dc, win32ui, dpi_x, dpi_y, off_x, off_y, self.font_name, self.offset_x_mm, self.offset_y_mm)
-            for op in ops:
-                painter.draw(op)
-            dc.EndPage()
-            dc.EndDoc()
-            return res
+            self._off = (off_x, off_y)
+            return dc, res
         except Exception:
-            try:
-                dc.AbortDoc()
-            except Exception:  # noqa: BLE001
-                pass
-            raise
-        finally:
             dc.DeleteDC()
+            raise
 
 
 class _Painter:
@@ -331,3 +354,131 @@ class _Painter:
             dc.MoveTo((x1, y1))
             for pt in ((x2, y1), (x2, y2), (x1, y2), (x1, y1)):
                 dc.LineTo(pt)
+
+
+# ---------------------------------------------------------------------------
+# Trạng thái máy in cho phần "Máy in nhãn" trong app (bản 0.9).
+# Windows không phải lúc nào cũng biết máy in USB bị rút cáp hay hết giấy: driver nào báo thì app mới thấy.
+PRINTER_STATUS_FLAGS = (
+    # (cờ, chữ cho DS, máy in có dùng được không)
+    (0x00000080, "Mất kết nối", False),  # OFFLINE
+    (0x00001000, "Không dùng được", False),  # NOT_AVAILABLE
+    (0x00000010, "Hết giấy", False),  # PAPER_OUT
+    (0x00000008, "Kẹt giấy", False),  # PAPER_JAM
+    (0x00000040, "Lỗi giấy", False),  # PAPER_PROBLEM
+    (0x00400000, "Nắp máy in đang mở", False),  # DOOR_OPEN
+    (0x00040000, "Hết ribbon / mực", False),  # NO_TONER
+    (0x00100000, "Máy in cần người kiểm tra", False),  # USER_INTERVENTION
+    (0x00000800, "Khay ra giấy đầy", False),  # OUTPUT_BIN_FULL
+    (0x00200000, "Máy in hết bộ nhớ", False),  # OUT_OF_MEMORY
+    (0x00000002, "Máy in báo lỗi", False),  # ERROR
+    (0x00000001, "Đang tạm dừng trong Windows", False),  # PAUSED
+    (0x00000004, "Đang xóa máy in khỏi Windows", False),  # PENDING_DELETION
+    (0x00008000, "Đang khởi động", True),  # INITIALIZING
+    (0x00010000, "Đang làm nóng", True),  # WARMING_UP
+    (0x00000400, "Đang in", True),  # PRINTING
+    (0x00000200, "Đang bận", True),  # BUSY
+    (0x00004000, "Đang xử lý", True),  # PROCESSING
+    (0x00020000, "Sắp hết ribbon / mực", True),  # TONER_LOW
+    (0x01000000, "Đang tiết kiệm điện", True),  # POWER_SAVE
+)
+# WMI Win32_Printer.DetectedErrorState
+WMI_ERROR_STATE = {4: "Hết giấy", 6: "Hết ribbon / mực", 7: "Nắp máy in đang mở", 8: "Kẹt giấy",
+                   9: "Mất kết nối", 10: "Máy in cần người kiểm tra", 11: "Khay ra giấy đầy"}
+STUCK_JOBS = 3  # hàng đợi có từ chừng này lệnh trở lên thì coi như máy in chưa nhận lệnh
+
+
+@dataclass
+class PrinterStatus:
+    name: str
+    found: bool
+    ready: bool
+    text: str
+    tone: str  # ok | running | warn | error | off (theme.TONES)
+    jobs: int = 0
+    port: str = ""
+    driver: str = ""
+    detail: str = ""
+
+
+def describe_status(name: str, status: int, attributes: int, jobs: int, port: str = "", driver: str = "",
+                    wmi_offline: bool = False, wmi_error: int = 0) -> PrinterStatus:
+    """Đổi cờ trạng thái Windows thành một câu cho DS. Tách riêng để test được trên mọi máy."""
+    problems: list[str] = []
+    busy: list[str] = []
+    if attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE or wmi_offline:
+        problems.append("Mất kết nối")
+    for flag, text, usable in PRINTER_STATUS_FLAGS:
+        if status & flag and text not in problems and text not in busy:
+            (busy if usable else problems).append(text)
+    wmi_text = WMI_ERROR_STATE.get(int(wmi_error or 0))
+    if wmi_text and wmi_text not in problems:
+        problems.append(wmi_text)
+    if not problems and jobs >= STUCK_JOBS:
+        problems.append(f"Có {jobs} lệnh in chưa xong trong hàng đợi")
+    if problems:
+        tone = "warn" if problems == ["Đang tạm dừng trong Windows"] else "error"
+        return PrinterStatus(name, True, False, ", ".join(problems), tone, jobs, port, driver)
+    text = "Sẵn sàng" if not busy else ", ".join(busy)
+    return PrinterStatus(name, True, True, text, "ok", jobs, port, driver)
+
+
+def printer_names() -> list[str]:
+    """Tên các máy in Windows đang có (nhanh, không đọc khổ giấy)."""
+    win32print, _, _ = _require_windows()
+    flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+    return sorted({item[2] for item in win32print.EnumPrinters(flags, None, 1)}, key=str.casefold)
+
+
+def _wmi_state(name: str) -> tuple[bool, int]:
+    """WorkOffline và DetectedErrorState theo WMI (có máy in USB Windows chỉ báo qua đây). Lỗi thì bỏ qua."""
+    try:
+        import pythoncom
+        import win32com.client
+
+        pythoncom.CoInitialize()
+        try:
+            svc = win32com.client.GetObject("winmgmts:\\\\.\\root\\cimv2")
+            safe = name.replace("\\", "\\\\").replace("'", "\\'")
+            for p in svc.ExecQuery(f"SELECT WorkOffline, DetectedErrorState FROM Win32_Printer WHERE Name='{safe}'"):
+                return bool(p.WorkOffline), int(p.DetectedErrorState or 0)
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("Không đọc được WMI của máy in: %s", exc)
+    return False, 0
+
+
+def printer_status(name: str) -> PrinterStatus:
+    """Trạng thái một máy in theo Windows. Không bao giờ raise: lỗi thì trả về trạng thái "không đọc được"."""
+    if not name:
+        return PrinterStatus("", False, False, "Chưa chọn máy in", "off")
+    try:
+        win32print, _, _ = _require_windows()
+    except PrinterError as exc:
+        return PrinterStatus(name, False, False, str(exc), "off")
+    try:
+        handle = win32print.OpenPrinter(name)
+    except Exception:  # noqa: BLE001
+        return PrinterStatus(name, False, False, "Windows không có máy in này", "error")
+    try:
+        info = win32print.GetPrinter(handle, 2)
+    except Exception as exc:  # noqa: BLE001
+        return PrinterStatus(name, True, False, "Không đọc được trạng thái", "warn", detail=str(exc)[:200])
+    finally:
+        try:
+            win32print.ClosePrinter(handle)
+        except Exception:  # noqa: BLE001
+            pass
+    wmi_offline, wmi_error = _wmi_state(name)
+    return describe_status(name, int(info.get("Status") or 0), int(info.get("Attributes") or 0),
+                           int(info.get("cJobs") or 0), info.get("pPortName") or "", info.get("pDriverName") or "",
+                           wmi_offline, wmi_error)
+
+
+def open_queue(name: str) -> None:
+    """Mở cửa sổ hàng đợi in của Windows cho máy in này."""
+    import subprocess
+
+    _require_windows()
+    subprocess.Popen(["rundll32.exe", "printui.dll,PrintUIEntry", "/o", "/n", name])  # noqa: S603,S607

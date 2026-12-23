@@ -89,7 +89,6 @@ class MainWindow:
         self.paths = paths
         self.auto_printer = auto_printer  # printing.auto_print.AutoPrinter: in nhãn theo đơn
         self.print_loop = print_loop  # printing.auto_print.AutoPrintLoop: luồng in nhãn
-        self.printer_enabled = bool(config and config.label_printer.enabled)
         self.views: list[FeatureView] = []
         self.user_entries: list[UserLogEntry] = []
         self._user_seq = 0
@@ -119,6 +118,13 @@ class MainWindow:
         self._page_anim = None
         self.show("overview")
         self._refresh()
+
+    @property
+    def printer_enabled(self) -> bool:
+        """In nhãn tự động đang bật (config.toml hoặc công tắc trong trang In nhãn) và đã có máy in."""
+        if self.auto_printer is not None:
+            return bool(self.auto_printer.printing_on)
+        return bool(self.config and self.config.label_printer.enabled and self.config.label_printer.printer_name)
 
     # ------------------------------------------------------------ bố cục
     def _build(self) -> None:

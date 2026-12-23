@@ -4,6 +4,33 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.9.0 (đang thử, nhánh feature/in-luon-may-in)
+- **Không bao giờ in dư nhãn** (anh Huy 23/12: in dư thì pha hai lần, mất thuốc). Rà lại toàn bộ đường in:
+  - App chỉ in khi app web vừa trả lời rõ ràng: đơn có trên web, trạng thái **Đợi**, số lần in nhãn = 0, chưa có giờ
+    in. Trả lời thiếu số lần in, thiếu trạng thái, giá trị lạ, mất mạng, hết thời gian, lỗi: không in.
+  - Web ở trạng thái khác "Đợi" (Chuẩn bị, Đang pha, Hủy...): không in, ghi "Web không ở trạng thái Đợi".
+  - Tra web hai lần: một lần cho cả lượt, rồi tra lại riêng từng đơn ngay trước khi in đơn đó. Ngay trước khi in
+    cũng xét lại khoa có bật in tự động không và DS có bấm Tạm dừng không.
+  - Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa gửi gì xuống máy in (lỗi trước khi mở lệnh in của nhãn đầu tiên).
+    Lỗi giữa chừng (hoặc đơn nhiều nhãn lỗi ở nhãn thứ hai trở đi): đơn thành "Chưa rõ đã in chưa", báo Telegram,
+    không tự in lại.
+  - Nút "In lại / Xét lại" đổi thành **Xét lại** và không dùng được cho đơn app đã in (cần thêm nhãn thì in trên web).
+    Với đơn "Chưa rõ", app hỏi DS đã xem máy in và chắc chắn chưa có nhãn chưa.
+  - 29 test mới cho từng trường hợp: trả lời lạ của web, web đã in, web đổi trạng thái, mất mạng ở lượt tra đầu hay
+    lượt tra lại, khoa tắt (kể cả tắt giữa lượt), khoa lạ, tạm dừng giữa lượt, app tắt mở lại, chạy lại theo lịch,
+    gửi lại cùng file, in xong nhưng báo web lỗi, lỗi máy in giữa chừng, đơn nhiều nhãn in dở, hai lượt chạy chồng.
+  - Rủi ro còn lại: worker chưa có bước "giữ đơn" nguyên tử, nên nếu DS bấm in trên web đúng trong vài giây giữa
+    lượt tra lại và lúc app in, vẫn có thể ra hai nhãn. Muốn đóng hẳn cần thêm phần giữ đơn ở worker và nút in trên web.
+- In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên
+  nhãn và không gửi lên web. Khóa `require_stt`, `require_dich_vu` cũ trong config.toml không còn dùng.
+- Khung **Máy in nhãn** ở đầu trang In nhãn: chọn máy in trong danh sách máy in Windows, trạng thái Windows báo (Sẵn
+  sàng, Mất kết nối, Hết giấy, Kẹt giấy, Nắp mở, Tạm dừng trong Windows, hàng đợi kẹt...), số lệnh trong hàng đợi,
+  nút **Bật in tự động / Tạm dừng in tự động**, **In thử**, **Hàng đợi in**, **Làm mới**. Lựa chọn lưu trong
+  `data/settings.json` và được ưu tiên hơn `printer_name`, `enabled` trong config.toml.
+- Máy in mất kết nối, hết giấy, kẹt giấy hoặc hàng đợi có từ 3 lệnh chưa xong: app chưa in (lệnh in vẫn vào hàng đợi
+  Windows mà nhãn không ra, app sẽ tưởng đã in), ghi một dòng nhật ký, máy in sẵn sàng lại thì in tiếp. Windows không
+  phải lúc nào cũng biết máy USB bị rút cáp hay hết giấy, tùy driver.
+
 ### Bản 0.8.0
 - In nhãn tự động theo đơn thật (giai đoạn 4), theo flow anh Huy chốt 18/12: in bằng mẫu nhãn của app, tra app web
   ngay trước khi in, đơn web đã in nhãn thì bỏ qua, đơn chưa in thì in rồi báo worker là đã in từ app auto

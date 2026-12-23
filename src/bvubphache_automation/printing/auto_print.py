@@ -2,7 +2,8 @@
 
 Flow anh Huy chốt ngày 18/12/2026:
 1. In bằng mẫu nhãn của app (printing/order_label.py), dữ liệu lấy từ kho đơn của app (file eHospital) cộng STT pha
-   chế và dịch vụ/BHYT do khoa dược nhập trong trang "In nhãn".
+   chế và dịch vụ/BHYT nếu khoa dược đã nhập trong trang "In nhãn". Bản 0.9 (anh chốt 23/12): không chờ nhập hai ô
+   này, có đơn là in, ô chưa nhập để trống trên nhãn.
 2. Trước khi in, tra app web (POST /integrations/automation/orders/lookup). Đơn đã in nhãn trên web thì không in.
    Đơn chưa có trên web thì chờ (không in được mà không tra).
 3. Đơn chưa in thì in, rồi báo worker là đã in từ app auto (POST /integrations/automation/printed).
@@ -10,11 +11,25 @@ Flow anh Huy chốt ngày 18/12/2026:
 Quy tắc chặn (anh chốt): một đơn có hai thuốc cùng hoạt chất khác biệt dược thì không in, ghi "bị chặn" và nhờ worker
 báo Telegram ngay. Chỉ in đơn của ngày hôm nay, của khoa đang bật "In tự động" trong trang Cài đặt.
 
-Sổ in nhãn (bảng label_jobs trong kho đơn) giữ mỗi đơn đã in để không in lại, kể cả khi worker chưa ghi được lần in.
-Trước khi gửi lệnh in, app ghi "đang in"; nếu app tắt ngang lúc đó thì lần sau đơn chuyển sang "cần kiểm tra", không
-tự in lại.
+QUY TẮC SỐ 1 (anh Huy 23/12): KHÔNG BAO GIỜ IN DƯ NHÃN. In dư thì pha hai lần, mất thuốc. Thà không in (DS in tay
+trên web) còn hơn in hai lần. Cụ thể:
+- Chỉ in khi app web vừa trả lời rõ ràng, ngay trước lúc in đơn đó: đơn có trên web, trạng thái "Đợi", số lần in = 0,
+  chưa có giờ in. Mất mạng, hết thời gian, lỗi, trả lời thiếu hay lạ: không in.
+- Chỉ in đơn của khoa đang bật in tự động trong trang Cài đặt (khoa lạ, khoa trống: không in). Xét lại khoa và công tắc
+  in ngay trước khi in từng đơn.
+- Sổ in nhãn (bảng label_jobs trong kho đơn, nằm trên đĩa) giữ mỗi đơn đã in để không in lại, kể cả khi app tắt mở
+  lại, chạy lại theo lịch, gửi lại cùng file, hay worker chưa ghi được lần in (app báo lại sau, không in lại).
+- Trước khi gửi lệnh in, app ghi "đang in"; app tắt ngang lúc đó thì đơn thành "chưa rõ đã in chưa", không tự in lại.
+- Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa có gì gửi xuống máy in (lỗi trước StartDoc của nhãn đầu tiên). Lỗi
+  giữa chừng thì đơn thành "chưa rõ", DS kiểm tra rồi mới xét lại.
+- Một lượt in một lúc (khóa trong app), một app một máy (instance_lock).
+Rủi ro còn lại: worker chưa có bước "giữ đơn" nguyên tử, nên nếu DS bấm in trên web đúng trong vài giây giữa lúc app tra
+web và lúc app in, vẫn có thể ra hai nhãn. Đóng hẳn cần thêm phần giữ đơn ở worker (xem CHANGELOG 0.9).
 
-[label_printer] enabled = false: vẫn dựng nhãn để xem trước, không in, không báo web.
+In tự động tắt ([label_printer] enabled = false, hoặc DS bấm "Tạm dừng" trong trang In nhãn): vẫn dựng nhãn để xem
+trước, không in, không báo web. Máy in DS chọn trong app và công tắc trong app được ưu tiên hơn config.toml.
+Trước mỗi lượt in, app hỏi Windows trạng thái máy in: mất kết nối, hết giấy, kẹt giấy, hàng đợi kẹt... thì chưa in,
+vì lệnh in vẫn vào hàng đợi Windows mà nhãn không ra, app sẽ tưởng là đã in.
 Log kỹ thuật chỉ ghi số đếm, không ghi mã đơn hay tên bệnh nhân; nhật ký dược sĩ ghi mã đơn, không ghi tên bệnh nhân.
 """
 
@@ -23,7 +38,7 @@ from __future__ import annotations
 import logging
 import socket
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Protocol
 
@@ -43,8 +58,34 @@ MANUAL = "manual"  # app không dựng được nhãn chắc chắn, DS in tay t
 FAILED = "failed"  # máy in lỗi nhiều lần
 PRINTING = "printing"  # đang gửi lệnh in (app tắt ngang thì thành UNSURE)
 UNSURE = "unsure"  # không rõ đã in chưa, DS kiểm tra
+WEB_OTHER = "web_other"  # web không ở trạng thái "Đợi" (Chuẩn bị, Đang pha, Hủy...): app không in, xét lại lượt sau
 STICKY = {PRINTED, WEB_PRINTED, BLOCKED, FAILED, UNSURE}
 MAX_ATTEMPTS = 3
+WEB_WAITING = "Đợi"  # trạng thái duy nhất app được in
+
+
+def web_verdict(info: Any) -> tuple[str, str]:
+    """Đọc câu trả lời của app web cho một đơn. Trả về (kết luận, lý do):
+    "print" = web xác nhận chưa in, được in; "printed" = web đã in; "other" = web ở trạng thái khác "Đợi";
+    "unclear" = trả lời thiếu / lạ, không in."""
+    import unicodedata
+
+    if not isinstance(info, dict):
+        return "unclear", "web trả lời không rõ"
+    n = info.get("soLanInNhan")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        if isinstance(n, str) and n.strip().isdigit():
+            n = int(n.strip())
+        else:
+            return "unclear", "web không trả về số lần in nhãn"
+    if n > 0 or str(info.get("thoiGianIn") or "").strip():
+        return "printed", str(info.get("thoiGianIn") or "")
+    state = unicodedata.normalize("NFC", str(info.get("trangThai") or "")).strip()
+    if not state:
+        return "unclear", "web không trả về trạng thái đơn"
+    if state != unicodedata.normalize("NFC", WEB_WAITING):
+        return "other", state
+    return "print", ""
 
 
 class LabelSink(Protocol):
@@ -53,22 +94,43 @@ class LabelSink(Protocol):
 
 
 class GdiSink:
-    """In ra máy in Windows theo [label_printer]."""
+    """In ra máy in Windows theo [label_printer] (cfg là hàm trả về cấu hình đang dùng, kể cả máy in chọn trong app)."""
 
-    def __init__(self, cfg: LabelPrinterSection):
-        self.cfg = cfg
+    def __init__(self, cfg: LabelPrinterSection | Callable[[], LabelPrinterSection]):
+        self._cfg = cfg
+
+    @property
+    def cfg(self) -> LabelPrinterSection:
+        return self._cfg() if callable(self._cfg) else self._cfg
 
     def print_labels(self, labels: list[OrderLabel]) -> None:
-        from .gdi import GdiLabelPrinter
-        from .layout import LabelGeometry
-        from .order_label import order_label_ops
+        from .gdi import NothingPrintedError, PrinterError
 
-        geo = LabelGeometry(self.cfg.width_mm, self.cfg.height_mm, self.cfg.margin_mm)
-        printer = GdiLabelPrinter(
-            self.cfg.printer_name, self.cfg.paper_name, self.cfg.font_name, self.cfg.offset_x_mm, self.cfg.offset_y_mm
-        )
-        for label in labels:
-            printer.print_label(order_label_ops(geo, label), geo, "BVUBphache nhan pha che", copies=self.cfg.copies)
+        cfg = self.cfg
+        for i, label in enumerate(labels):
+            try:
+                print_order_label(cfg, label, "BVUBphache nhan pha che", cfg.copies)
+            except NothingPrintedError:
+                if i == 0:
+                    raise
+                # nhãn trước đã ra: không được coi là "chưa in gì"
+                raise PrinterError(f"Lỗi ở nhãn {i + 1}/{len(labels)}, các nhãn trước đã gửi in") from None
+
+
+def print_order_label(cfg: LabelPrinterSection, label: OrderLabel, doc_name: str, copies: int = 1):
+    from .gdi import GdiLabelPrinter
+    from .layout import LabelGeometry
+    from .order_label import order_label_ops
+
+    geo = LabelGeometry(cfg.width_mm, cfg.height_mm, cfg.margin_mm)
+    printer = GdiLabelPrinter(cfg.printer_name, cfg.paper_name, cfg.font_name, cfg.offset_x_mm, cfg.offset_y_mm)
+    return printer.print_label(order_label_ops(geo, label), geo, doc_name, copies=copies)
+
+
+def default_probe(name: str):
+    from .gdi import printer_status
+
+    return printer_status(name)
 
 
 @dataclass
@@ -77,8 +139,10 @@ class RoundResult:
     web_printed: int = 0
     blocked: int = 0
     manual: int = 0
-    waiting_input: int = 0
+    web_other: int = 0
+    unsure: int = 0
     waiting_web: int = 0
+    waiting_printer: int = 0
     ready_preview: int = 0
     failed: int = 0
     reported: int = 0
@@ -101,12 +165,17 @@ class AutoPrinter:
         sink: LabelSink | None = None,
         now: Callable[[], datetime] = datetime.now,
         worker_host: str = "",
+        probe: Callable[[str], Any] | None = None,
     ):
         self.store = store
         self.settings = settings
-        self.cfg = cfg
+        self.base_cfg = cfg
         self._client_factory = client_factory
-        self.sink = sink if sink is not None else GdiSink(cfg)
+        self.sink = sink if sink is not None else GdiSink(lambda: self.cfg)
+        # Hỏi Windows trạng thái máy in. Tự in bằng máy in thật (không truyền sink) thì mặc định hỏi Windows.
+        self.probe = probe if probe is not None else (default_probe if sink is None else None)
+        self.printer_state: Any = None  # gdi.PrinterStatus của lượt gần nhất
+        self._last_problem = ""
         self._now = now
         self.worker_host = worker_host
         self.agent = cfg.agent_name or _computer_name()
@@ -116,8 +185,39 @@ class AutoPrinter:
         self._recover_done = False
 
     @property
+    def cfg(self) -> LabelPrinterSection:
+        """Cấu hình đang dùng: config.toml, đè bằng máy in và công tắc DS chọn trong app."""
+        cfg = self.base_cfg
+        name = getattr(self.settings, "printer_name", "") or ""
+        on = getattr(self.settings, "auto_print_on", None)
+        changes: dict[str, Any] = {}
+        if isinstance(name, str) and name:
+            changes["printer_name"] = name
+        if isinstance(on, bool):
+            changes["enabled"] = on
+        return replace(cfg, **changes) if changes else cfg
+
+    @property
     def printing_on(self) -> bool:
-        return bool(self.cfg.enabled and self.cfg.printer_name)
+        cfg = self.cfg
+        return bool(cfg.enabled and cfg.printer_name)
+
+    @property
+    def printer_ready(self) -> bool:
+        state = self.printer_state
+        return state is None or bool(getattr(state, "ready", True))
+
+    def check_printer(self) -> Any:
+        """Hỏi Windows trạng thái máy in đang chọn (không có probe thì bỏ qua)."""
+        if self.probe is None:
+            self.printer_state = None
+            return None
+        try:
+            self.printer_state = self.probe(self.cfg.printer_name)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Không hỏi được trạng thái máy in: %s", exc)
+            self.printer_state = None
+        return self.printer_state
 
     # ------------------------------------------------------------------ một lượt
     def run_once(self) -> RoundResult:
@@ -125,6 +225,7 @@ class AutoPrinter:
             res = RoundResult()
             now = self._now()
             self.last_run = now
+            self.check_printer()
             if not self._recover_done:
                 self._recover(now)
                 self._recover_done = True
@@ -152,9 +253,6 @@ class AutoPrinter:
                     res.skipped_khoa += 1
                     continue
                 stt, dv = inputs.get(ma_don, ("", None))
-                if (self.cfg.require_stt and not stt) or (self.cfg.require_dich_vu and dv is None):
-                    res.waiting_input += 1
-                    continue
                 plan = plan_label(self.store.label_lines(ma_don), stt, dv, now)
                 if plan.blocked:
                     self._block(ma_don, o, plan, client, res, now)
@@ -172,6 +270,19 @@ class AutoPrinter:
                     continue
                 to_check.append((ma_don, plan, {"stt": stt, "dv": dv}))
 
+            if to_check and not self.printer_ready:
+                res.waiting_printer += len(to_check)
+                problem = getattr(self.printer_state, "text", "") or "máy in chưa sẵn sàng"
+                res.error = f"Máy in: {problem}, chưa in {len(to_check)} đơn"
+                if problem != self._last_problem:
+                    user_event(WARN, f"Chưa in nhãn: máy in {problem.lower()}",
+                               advice="Kiểm tra cáp, giấy và đèn báo của máy in nhãn. Máy in sẵn sàng lại thì app tự in.",
+                               feature="in_nhan")
+                self._last_problem = problem
+                to_check = []
+            elif to_check and self._last_problem:
+                user_event(OK, "Máy in nhãn sẵn sàng lại, app in tiếp", feature="in_nhan")
+                self._last_problem = ""
             if to_check and client is None:
                 res.waiting_web += len(to_check)
                 if not res.error:
@@ -187,47 +298,96 @@ class AutoPrinter:
     # ------------------------------------------------------------------ tra web rồi in
     def _check_and_print(self, client: WorkerClient, items: list[tuple[str, LabelPlan, dict]], res: RoundResult,
                          now: datetime) -> None:
+        # Tra cả lượt một lần để lọc nhanh, rồi tra lại từng đơn ngay trước khi in đơn đó (giảm khoảng hở với web).
         try:
             found, _missing = client.lookup_orders([m for m, _, _ in items])
-        except WorkerError as exc:
-            res.error = f"không tra được app web: {exc}"
+        except Exception as exc:  # noqa: BLE001 - mọi lỗi khi tra: không in
+            res.error = f"không tra được app web, chưa in: {exc}"
             res.waiting_web += len(items)
             return
-        if found:
-            self.store.save_web_status(found, [], self.worker_host, now=now)
+        if not isinstance(found, dict):
+            found = {}
+        clean = {k: v for k, v in found.items() if isinstance(v, dict)}
+        if clean:
+            self.store.save_web_status(clean, [], self.worker_host, now=now)
+        orders = {o["ma_don"]: o for o in self.store.label_orders(now.strftime("%Y-%m-%d"))}
         for ma_don, plan, extra in items:
-            info = found.get(ma_don)
-            if info is None:
-                res.waiting_web += 1  # chưa có trên web: chờ lượt gửi đơn sau
+            if not self._judge(ma_don, found.get(ma_don), res, now):
                 continue
-            if int(info.get("soLanInNhan") or 0) > 0:
-                self.store.set_label_job(ma_don, WEB_PRINTED, now, reason="Web báo đã in nhãn",
-                                         detail=str(info.get("thoiGianIn") or ""))
-                res.web_printed += 1
+            # Ngay trước khi in: xét lại công tắc in, khoa, sổ in nhãn và hỏi lại web riêng đơn này.
+            order = orders.get(ma_don) or {}
+            job = self.store.label_job(ma_don)
+            if not self.printing_on or not self.settings.should_auto_print(order.get("khoa") or ""):
+                res.skipped_khoa += 1
+                continue
+            if job is not None and job["state"] in STICKY:
+                continue
+            try:
+                fresh, _ = client.lookup_orders([ma_don])
+            except Exception as exc:  # noqa: BLE001
+                res.error = f"không tra lại được app web ngay trước khi in, chưa in: {exc}"
+                res.waiting_web += 1
+                break
+            if not self._judge(ma_don, fresh.get(ma_don) if isinstance(fresh, dict) else None, res, now):
                 continue
             if not self._print_one(client, ma_don, plan, extra, res, now):
-                break  # máy in lỗi: dừng lượt này, lượt sau thử lại
+                break  # máy in lỗi: dừng lượt này
+
+    def _judge(self, ma_don: str, info: Any, res: RoundResult, now: datetime) -> bool:
+        """True khi web xác nhận rõ ràng đơn chưa in và đang "Đợi". Ngoài ra ghi sổ / đếm và trả False."""
+        if info is None:
+            res.waiting_web += 1  # chưa có trên web: chờ lượt gửi đơn sau
+            return False
+        verdict, reason = web_verdict(info)
+        if verdict == "print":
+            return True
+        if verdict == "printed":
+            self.store.set_label_job(ma_don, WEB_PRINTED, now, reason="Web báo đã in nhãn", detail=reason)
+            res.web_printed += 1
+        elif verdict == "other":
+            job = self.store.label_job(ma_don)
+            if job is None or job["state"] != WEB_OTHER or job["detail"] != reason:
+                self.store.set_label_job(ma_don, WEB_OTHER, now, reason="Web không ở trạng thái Đợi", detail=reason)
+            res.web_other += 1
+        else:
+            res.waiting_web += 1
+            res.error = res.error or f"chưa in: {reason}"
+        return False
 
     def _print_one(self, client: WorkerClient, ma_don: str, plan: LabelPlan, extra: dict, res: RoundResult,
                    now: datetime) -> bool:
+        from .gdi import NothingPrintedError
+
         job = self.store.label_job(ma_don)
         attempts = int(job["attempts"]) if job is not None else 0
         self.store.set_label_job(ma_don, PRINTING, now, labels=len(plan.labels))
         progress(f"Đang in nhãn đơn {ma_don}")
         try:
             self.sink.print_labels(plan.labels)
-        except Exception as exc:  # noqa: BLE001 - lỗi máy in, driver
+        except NothingPrintedError as exc:
+            # Chắc chắn chưa có gì xuống máy in: được thử lại, tối đa MAX_ATTEMPTS lần.
             attempts += 1
             state = FAILED if attempts >= MAX_ATTEMPTS else "retry"
             self.store.set_label_job(ma_don, state, now, reason="Máy in lỗi", detail=str(exc)[:300], attempts=attempts)
             res.failed += 1
-            log.warning("In nhãn lỗi (lần %d): %s", attempts, exc)
+            log.warning("In nhãn lỗi trước khi gửi xuống máy in (lần %d): %s", attempts, exc)
             if state == FAILED:
                 user_event(ERROR, f"Chưa in được nhãn đơn {ma_don} sau {attempts} lần", step="Gửi lệnh in",
-                           advice="Kiểm tra máy in nhãn (giấy, cáp, đèn báo), rồi in đơn này trên web hoặc bấm In lại.",
+                           advice="Kiểm tra máy in nhãn (giấy, cáp, đèn báo), rồi in đơn này trên web hoặc bấm Xét lại.",
                            feature="in_nhan")
                 self._alert(client, "label_print_failed", "Máy treo chưa in được nhãn",
                             f"Đơn {ma_don}: máy in lỗi {attempts} lần, DS in lại trên web", ma_don)
+            return False
+        except Exception as exc:  # noqa: BLE001 - lỗi giữa chừng: không biết nhãn đã ra chưa, KHÔNG tự in lại
+            self.store.set_label_job(ma_don, UNSURE, now, reason="Máy in lỗi giữa chừng, chưa rõ nhãn đã ra chưa",
+                                     detail=str(exc)[:300], attempts=attempts + 1)
+            res.unsure += 1
+            log.warning("In nhãn lỗi giữa chừng: %s", exc)
+            user_event(WARN, f"Đơn {ma_don}: máy in lỗi giữa chừng, chưa rõ nhãn đã ra chưa", step="Gửi lệnh in",
+                       advice="Xem máy in. Chưa có nhãn thì in trên web hoặc bấm Xét lại. Có nhãn rồi thì không in nữa.",
+                       feature="in_nhan")
+            self._alert(client, "label_print_failed", "Máy treo in nhãn lỗi giữa chừng",
+                        f"Đơn {ma_don}: chưa rõ nhãn đã ra chưa, DS kiểm tra máy in trước khi in lại", ma_don)
             return False
         printed_at = self._now().astimezone().isoformat(timespec="seconds")
         self.store.set_label_job(ma_don, PRINTED, now, printed_at=printed_at, reason="", detail="")
@@ -305,8 +465,26 @@ class AutoPrinter:
                            feature="in_nhan")
 
     # ------------------------------------------------------------------ thao tác của DS
+    def print_test(self) -> None:
+        """In một nhãn mẫu (dữ liệu giả) ra máy in đang chọn. Chạy được cả khi in tự động đang tạm dừng."""
+        from .order_label import sample_label
+
+        if not self.cfg.printer_name:
+            raise ValueError("Chưa chọn máy in")
+        label = sample_label(self._now())
+        if isinstance(self.sink, GdiSink):
+            print_order_label(self.cfg, label, "BVUBphache nhan in thu", 1)
+        else:
+            self.sink.print_labels([label])
+        log.info("Đã gửi nhãn in thử")
+
     def reprint(self, ma_don: str) -> None:
-        """DS bấm "In lại" / "Xét lại": bỏ dòng trong sổ, lượt sau xét lại từ đầu (vẫn tra web trước khi in)."""
+        """DS bấm "Xét lại": bỏ dòng trong sổ, lượt sau xét lại từ đầu (vẫn tra web trước khi in).
+
+        Đơn app đã in thì không xét lại (chống in dư): cần thêm nhãn thì DS in trên web."""
+        job = self.store.label_job(ma_don)
+        if job is not None and job["state"] == PRINTED:
+            raise ValueError("Đơn này app đã in nhãn. App không in lại; cần thêm nhãn thì in trên web.")
         self.store.clear_label_job(ma_don)
 
 

@@ -13,9 +13,10 @@ STATE_TEXT = {
     ap.BLOCKED: ("Bị chặn: trùng hoạt chất", "error"),
     ap.MANUAL: ("Cần in tay trên web", "warn"),
     ap.FAILED: ("Máy in lỗi, chưa in", "error"),
-    ap.UNSURE: ("Chưa rõ đã in chưa", "warn"),
+    ap.UNSURE: ("Chưa rõ đã in chưa, DS kiểm tra", "warn"),
     ap.PRINTING: ("Đang in", "running"),
     "retry": ("Máy in lỗi, sẽ thử lại", "warn"),
+    ap.WEB_OTHER: ("Web không ở trạng thái Đợi, app không in", "off"),
 }
 
 
@@ -24,11 +25,10 @@ def label_status(
     stt: str,
     dich_vu: bool | None,
     khoa_on: bool,
-    require_stt: bool,
-    require_dich_vu: bool,
     printing_on: bool,
+    printer_ready: bool = True,
 ) -> tuple[str, str]:
-    """Trạng thái một đơn: (chữ, tông màu)."""
+    """Trạng thái một đơn: (chữ, tông màu). Bản 0.9: không chờ nhập STT / dịch vụ."""
     if job is not None and job["state"] in STATE_TEXT:
         text, tone = STATE_TEXT[job["state"]]
         if job["state"] == ap.PRINTED and not job["reported_at"]:
@@ -37,15 +37,10 @@ def label_status(
         return text, tone
     if not khoa_on:
         return "Khoa không bật in tự động", "off"
-    missing = []
-    if require_stt and not stt:
-        missing.append("STT")
-    if require_dich_vu and dich_vu is None:
-        missing.append("dịch vụ / BHYT")
-    if missing:
-        return "Chờ nhập " + " và ".join(missing), "warn"
     if not printing_on:
-        return "Sẵn sàng (máy in đang tắt)", "off"
+        return "Sẵn sàng (in tự động đang tạm dừng)", "off"
+    if not printer_ready:
+        return "Chờ máy in sẵn sàng", "warn"
     return "Chờ tra web rồi in", "running"
 
 
