@@ -23,8 +23,8 @@ trên web) còn hơn in hai lần. Cụ thể:
 - Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa có gì gửi xuống máy in (lỗi trước StartDoc của nhãn đầu tiên). Lỗi
   giữa chừng thì đơn thành "chưa rõ", DS kiểm tra rồi mới xét lại.
 - Một lượt in một lúc (khóa trong app), một app một máy (instance_lock).
-Rủi ro còn lại: worker chưa có bước "giữ đơn" nguyên tử, nên nếu DS bấm in trên web đúng trong vài giây giữa lúc app tra
-web và lúc app in, vẫn có thể ra hai nhãn. Đóng hẳn cần thêm phần giữ đơn ở worker (xem CHANGELOG 0.9).
+- Giữ đơn trên worker ngay trước khi in (require_claim, mặc định bật): chỉ in khi worker trả lời rõ "claimed: true" kèm
+  claimToken. Worker chưa có bước giữ đơn (404), lỗi, trả lời lạ: không in. Xem docs/automation-labels/worker-claim.md.
 
 In tự động tắt ([label_printer] enabled = false, hoặc DS bấm "Tạm dừng" trong trang In nhãn): vẫn dựng nhãn để xem
 trước, không in, không báo web. Máy in DS chọn trong app và công tắc trong app được ưu tiên hơn config.toml.
@@ -343,8 +343,47 @@ class AutoPrinter:
                 break
             if not self._judge(ma_don, fresh.get(ma_don) if isinstance(fresh, dict) else None, res, now):
                 continue
+            token = ""
+            if self.cfg.require_claim:
+                token = self._claim(client, ma_don, res, now)
+                if not token:
+                    continue
+            extra = dict(extra, claim=token)
             if not self._print_one(client, ma_don, plan, extra, res, now):
                 break  # máy in lỗi: dừng lượt này
+
+    def _claim(self, client: WorkerClient, ma_don: str, res: RoundResult, now: datetime) -> str:
+        """Giữ đơn trên worker. Trả về claimToken khi worker trả lời rõ ràng là đã giữ; còn lại "" (không in)."""
+        try:
+            ans = client.claim_order(ma_don, self.agent)
+        except WorkerError as exc:
+            res.waiting_web += 1
+            if getattr(exc, "status", 0) == 404:
+                res.error = "worker chưa có bước giữ đơn nên app chưa in (an toàn: không in khi chưa giữ được đơn)"
+            else:
+                res.error = res.error or f"không giữ được đơn trên worker, chưa in: {exc}"
+            return ""
+        except Exception as exc:  # noqa: BLE001
+            res.waiting_web += 1
+            res.error = res.error or f"không giữ được đơn trên worker, chưa in: {exc}"
+            return ""
+        if not isinstance(ans, dict):
+            res.waiting_web += 1
+            res.error = res.error or "worker trả lời giữ đơn không rõ, chưa in"
+            return ""
+        token = ans.get("claimToken")
+        if ans.get("claimed") is True and isinstance(token, str) and token.strip():
+            return token.strip()
+        reason = str(ans.get("reason") or "")
+        if reason == "printed":
+            self.store.set_label_job(ma_don, WEB_PRINTED, now, reason="Web báo đã in nhãn", detail="khi giữ đơn")
+            res.web_printed += 1
+        elif reason == "not_waiting":
+            self.store.set_label_job(ma_don, WEB_OTHER, now, reason="Web không ở trạng thái Đợi", detail="khi giữ đơn")
+            res.web_other += 1
+        else:
+            res.waiting_web += 1  # đang có người khác giữ (in trên web), hoặc trả lời lạ: lượt sau xét lại
+        return ""
 
     def _judge(self, ma_don: str, info: Any, res: RoundResult, now: datetime) -> bool:
         """True khi web xác nhận rõ ràng đơn chưa in và đang "Đợi". Ngoài ra ghi sổ / đếm và trả False."""
@@ -378,7 +417,12 @@ class AutoPrinter:
         try:
             self.sink.print_labels(plan.labels)
         except NothingPrintedError as exc:
-            # Chắc chắn chưa có gì xuống máy in: được thử lại, tối đa MAX_ATTEMPTS lần.
+            # Chắc chắn chưa có gì xuống máy in: bỏ giữ đơn, được thử lại, tối đa MAX_ATTEMPTS lần.
+            if extra.get("claim"):
+                try:
+                    client.release_claim(ma_don, extra["claim"])
+                except Exception as rel_exc:  # noqa: BLE001 - để worker tự hết hạn
+                    log.warning("Không bỏ giữ đơn được: %s", rel_exc)
             attempts += 1
             state = FAILED if attempts >= MAX_ATTEMPTS else "retry"
             self.store.set_label_job(ma_don, state, now, reason="Máy in lỗi", detail=str(exc)[:300], attempts=attempts)
@@ -419,6 +463,8 @@ class AutoPrinter:
                 item["ttPhaChe"] = extra["stt"]
             if extra.get("dv") is not None:
                 item["dichVu"] = bool(extra["dv"])
+            if extra.get("claim"):
+                item["claimToken"] = extra["claim"]
             items.append(item)
         try:
             client.report_printed(items, self.agent)

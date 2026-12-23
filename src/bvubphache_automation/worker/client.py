@@ -31,6 +31,9 @@ LOOKUP_BATCH = 500  # worker nhận tối đa 500 mã mỗi lần
 # (source = "automation_app") thì web hiện đơn đã in. Gửi lại cùng mã đơn + giờ in không sao.
 PRINTED_PATH = "/integrations/automation/printed"
 PRINT_SOURCE = "automation_app"
+# Giữ đơn trước khi in (bản 0.9, docs/automation-labels/worker-claim.md). Worker chưa có thì trả 404: app không in.
+CLAIM_PATH = "/integrations/automation/orders/claim"
+RELEASE_PATH = "/integrations/automation/orders/release"
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +178,17 @@ class WorkerClient:
         if agent:
             payload["agent"] = agent
         return self._call("POST", PRINTED_PATH, payload)
+
+    def claim_order(self, ma_don: str, agent: str = "", ttl_seconds: int = 120) -> dict[str, Any]:
+        """Giữ một đơn để in nhãn. Trả về dict của worker: {claimed, claimToken, until} hoặc {claimed: false, reason}."""
+        payload: dict[str, Any] = {"maDon": str(ma_don), "ttlSeconds": max(10, min(120, int(ttl_seconds)))}
+        if agent:
+            payload["agent"] = agent
+        return self._call("POST", CLAIM_PATH, payload)
+
+    def release_claim(self, ma_don: str, token: str) -> dict[str, Any]:
+        """Bỏ giữ đơn (chỉ khi chắc chắn chưa in gì)."""
+        return self._call("POST", RELEASE_PATH, {"maDon": str(ma_don), "claimToken": token})
 
     def get_import_job(self, job_id: str) -> dict[str, Any]:
         """Trạng thái và kết quả một phiên nhập: {"job": {...}, "result": {...}, "newMaDon": [...]}."""

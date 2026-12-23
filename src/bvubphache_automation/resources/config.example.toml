@@ -152,6 +152,9 @@ da_pha = "DA_PHA"
 # lựa chọn trong app được ưu tiên hơn hai dòng enabled và printer_name ở đây.
 # App in luôn khi có đơn mới, không chờ nhập STT pha chế và dịch vụ (chưa nhập thì hai ô đó để trống trên nhãn).
 enabled = false
+# Chỉ in khi worker giữ đơn thành công (chống in hai nhãn khi DS bấm in trên web cùng lúc). Worker chưa có bước giữ
+# đơn thì app không in gì. Chỉ đặt false để chạy thử.
+require_claim = true
 # Mỗi bao nhiêu giây xét đơn mới để in (3 - 600).
 poll_seconds = 10
 # Tên máy báo lên web cùng lần in. Trống = tên máy tính.

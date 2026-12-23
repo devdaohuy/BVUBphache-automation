@@ -55,6 +55,22 @@ class Client:
         self.alerts.append(alert)
         return {"ok": True}
 
+    claims = None
+    released = None
+
+    def claim_order(self, ma_don, agent="", ttl_seconds=120):
+        self.claims = (self.claims or []) + [ma_don]
+        answer = getattr(self, "claim_answer", None)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is not None:
+            return answer
+        return {"claimed": True, "claimToken": f"tok-{ma_don}"}
+
+    def release_claim(self, ma_don, token):
+        self.released = (self.released or []) + [(ma_don, token)]
+        return {"ok": True}
+
 
 class Sink:
     """Máy in giả. fail: số lần lỗi trước khi gửi xuống máy in (chắc chắn chưa in); mid: số lần lỗi giữa chừng."""
@@ -604,3 +620,74 @@ def test_web_verdict_rules():
     assert v({"trangThai": "Hủy", "soLanInNhan": 0})[0] == "other"
     assert v({"trangThai": "Đợi"})[0] == "unclear"
     assert v(None)[0] == "unclear"
+
+
+# ---------------------------------------------------------------- giữ đơn trên worker (bản 0.9)
+
+
+@pytest.mark.parametrize("answer", [
+    WorkerError("Không tìm thấy", status=404),  # worker chưa có bước giữ đơn
+    WorkerError("mất mạng"),
+    TimeoutError("hết thời gian"),
+    {"claimed": False, "reason": "held"},  # DS đang in trên web
+    {"claimed": True},  # thiếu token
+    {"claimed": True, "claimToken": ""},
+    {"claimed": "true", "claimToken": "x"},  # không phải True thật
+    {},
+    "lạ",
+])
+def test_print_only_when_claim_is_clearly_granted(store, answer):
+    code = only_one(store)
+    c, sink = Client(), Sink()
+    c.claim_answer = answer
+    res = printer(store, c, sink).run_once()
+    assert res.printed == 0 and sink.calls == 0 and c.claims == [code]
+    assert store.label_job(code) is None or store.label_job(code)["state"] != ap.PRINTED
+
+
+def test_claim_refused_as_printed_or_not_waiting(store):
+    code = only_one(store)
+    c = Client()
+    c.claim_answer = {"claimed": False, "reason": "printed"}
+    printer(store, c, Sink()).run_once()
+    assert store.label_job(code)["state"] == ap.WEB_PRINTED
+
+
+def test_claim_token_is_sent_with_report_and_released_on_safe_failure(store):
+    code = only_one(store)
+    c, sink = Client(), Sink(fail=1)
+    p = printer(store, c, sink)
+    p.run_once()  # lỗi trước khi gửi xuống máy in: bỏ giữ đơn
+    assert c.released == [(code, f"tok-{code}")]
+    p.run_once()  # lần sau in được
+    sent = [i for items, _ in c.reports for i in items]
+    assert sent and sent[0]["claimToken"] == f"tok-{code}"
+
+
+def test_mid_print_error_does_not_release_claim(store):
+    only_one(store)
+    c = Client()
+    printer(store, c, Sink(mid=1)).run_once()
+    assert not c.released
+
+
+def test_require_claim_off_skips_claim(store):
+    only_one(store)
+    c, sink = Client(), Sink()
+    res = printer(store, c, sink, cfg=lp(require_claim=False)).run_once()
+    assert res.printed == 1 and not c.claims
+
+
+def test_client_claim_payload():
+    calls = []
+
+    def transport(method, url, headers, body, timeout):
+        calls.append((url, json.loads(body)))
+        return 200, b'{"claimed": true, "claimToken": "abc"}'
+
+    client = WorkerClient("https://w.example.dev", "k" * 40, transport=transport)
+    assert client.claim_order("9900000001", "MAY", ttl_seconds=999)["claimToken"] == "abc"
+    url, body = calls[0]
+    assert url.endswith("/integrations/automation/orders/claim") and body["ttlSeconds"] == 120 and body["agent"] == "MAY"
+    client.release_claim("9900000001", "abc")
+    assert calls[1][0].endswith("/orders/release") and calls[1][1]["claimToken"] == "abc"

@@ -19,8 +19,10 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   - 29 test mới cho từng trường hợp: trả lời lạ của web, web đã in, web đổi trạng thái, mất mạng ở lượt tra đầu hay
     lượt tra lại, khoa tắt (kể cả tắt giữa lượt), khoa lạ, tạm dừng giữa lượt, app tắt mở lại, chạy lại theo lịch,
     gửi lại cùng file, in xong nhưng báo web lỗi, lỗi máy in giữa chừng, đơn nhiều nhãn in dở, hai lượt chạy chồng.
-  - Rủi ro còn lại: worker chưa có bước "giữ đơn" nguyên tử, nên nếu DS bấm in trên web đúng trong vài giây giữa
-    lượt tra lại và lúc app in, vẫn có thể ra hai nhãn. Muốn đóng hẳn cần thêm phần giữ đơn ở worker và nút in trên web.
+  - **Giữ đơn trên worker** ngay trước khi in (`require_claim = true`, mặc định): app chỉ in khi worker trả lời rõ
+    `claimed: true` kèm `claimToken`, gửi token cùng báo in, bỏ giữ khi chắc chắn chưa in gì. Worker chưa có bước giữ
+    đơn (404), lỗi, trả lời lạ: không in. Yêu cầu phía worker: `docs/automation-labels/worker-claim.md` (đang làm trên
+    worker bản thử). Nút in trên web cũng phải tôn trọng việc giữ đơn thì mới đóng hẳn rủi ro in hai nhãn.
 - **Số ml cần rút** trên nhãn = hàm lượng (mg) / nồng độ (mg/ml) của danh mục pha thuốc (anh Huy 23/12). Khớp thuốc
   theo mã dược giống web (DMThuoc.MaThuoc -> DmphathuocId -> dmphathuoc), hàm lượng một lọ lấy ở danh mục (đơn vị g
   đổi ra mg), làm tròn một chữ số như web. Thuốc không có trong danh mục, danh mục không có nồng độ, hoặc các lọ trong
