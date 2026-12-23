@@ -10,8 +10,10 @@ Flow anh Huy chốt ngày 18/12/2026: in bằng mẫu nhãn của app (printing/
 Không in tự động (để DS in tay trên web) khi:
 - Trong đơn có hai thuốc cùng hoạt chất mà khác biệt dược (quy tắc anh chốt; báo Telegram ngay).
   Cùng biệt dược khác hàm lượng (Docetaxel EBEWE 20mg + 80mg) vẫn in.
-- Đơn có từ hai hoạt chất trở lên kèm dung môi: trên web mỗi thuốc một nhãn với dung môi riêng, app chưa biết
-  dung môi nào đi với thuốc nào, nên không đoán. (Nhiều thuốc mà không có dung môi thì mỗi thuốc một nhãn.)
+- Đơn có từ hai hoạt chất trở lên kèm dung môi: trên web mỗi thuốc một nhãn với dung môi riêng. Bản 0.9.3 (anh Huy
+  23/12: đơn 2 nhãn phải in được): app hỏi worker cách web ghép dung môi cho đơn (web_labels, xem WebLabel) và in
+  đúng theo đó. Worker chưa trả lời, web chưa ghép chắc chắn (còn cảnh báo, chưa chọn được dung môi) hoặc ghép không
+  khớp dòng thuốc của app: không đoán, để DS in tay. (Nhiều thuốc mà không có dung môi thì mỗi thuốc một nhãn.)
 - Không đọc được hàm lượng để tính liều.
 """
 
@@ -19,8 +21,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import Any
 
 from .catalog import DrugCatalog, round1
 from .order_label import Component, OrderLabel
@@ -48,6 +51,45 @@ class LabelLine:
     so_lo: str = ""
     han_dung: str = ""  # YYYY-MM-DD
     ngay_pha: str = ""  # YYYY-MM-DD (file Đã pha)
+
+
+@dataclass(frozen=True)
+class WebLabel:
+    """Một nhãn web đã ghép (worker trả): mã dược của thuốc chính, dung môi đi kèm, thuốc thêm (nếu có)."""
+
+    actives: tuple[str, ...]  # mã dược của các dòng thuốc chính trên nhãn
+    vehicle: str = ""  # mã dược của dung môi (mỗi nhãn một chai/túi), "" = không có
+    additives: tuple[str, ...] = ()
+    decision: str = ""  # cách web chọn dung môi: auto | score | ambiguous...
+    warnings: tuple[str, ...] = ()
+
+    @classmethod
+    def from_worker(cls, raw: Any) -> "WebLabel | None":
+        if not isinstance(raw, dict):
+            return None
+
+        def codes(value: Any) -> tuple[str, ...]:
+            items = value if isinstance(value, list) else []
+            out = []
+            for item in items:
+                code = item.get("maThuoc") if isinstance(item, dict) else item
+                if isinstance(code, str) and code.strip():
+                    out.append(code.strip())
+            return tuple(out)
+
+        vehicle = raw.get("vehicle")
+        veh = vehicle.get("maThuoc") if isinstance(vehicle, dict) else vehicle
+        warnings = raw.get("warnings")
+        return cls(
+            actives=codes(raw.get("actives")),
+            vehicle=veh.strip() if isinstance(veh, str) else "",
+            additives=codes(raw.get("additives")),
+            decision=str(raw.get("decisionMode") or ""),
+            warnings=tuple(str(w) for w in warnings) if isinstance(warnings, list) else (),
+        )
+
+
+WEB_DECISIONS_OK = {"auto", "score"}  # web đã chọn dung môi chắc chắn
 
 
 @dataclass
@@ -173,8 +215,16 @@ def birth_year(text: str) -> str:
     return m.group(0) if m else (text or "").strip()
 
 
+MULTI_VEHICLE_REASON = "Đơn có nhiều thuốc và dung môi, cần in tay trên web"
+
+
 def plan_label(
-    lines: list[LabelLine], stt: str, dich_vu: bool | None, today: datetime, catalog: DrugCatalog | None = None
+    lines: list[LabelLine],
+    stt: str,
+    dich_vu: bool | None,
+    today: datetime,
+    catalog: DrugCatalog | None = None,
+    web_labels: list[WebLabel] | None = None,
 ) -> LabelPlan:
     """Dựng nhãn cho một đơn. Có dòng của file Đã pha (có lô, hạn dùng) thì dùng, không thì dùng file Yêu cầu pha."""
     da_pha = [ln for ln in lines if ln.format == "DA_PHA"]
@@ -199,16 +249,22 @@ def plan_label(
     groups: dict[str, list[LabelLine]] = {}
     for ln in drugs:
         groups.setdefault(active_key(ln), []).append(ln)
+    parts_by_group: list[tuple[list[LabelLine], list[LabelLine]]]
     if len(groups) > 1 and vehicles:
-        plan.reason = "Đơn có nhiều thuốc và dung môi, cần in tay trên web"
-        plan.detail = ", ".join(dict.fromkeys(ln.ten_thuoc for ln in drugs + vehicles))
-        return plan
+        paired = pair_with_web(drugs, vehicles, web_labels)
+        if isinstance(paired, str):
+            plan.reason = MULTI_VEHICLE_REASON
+            plan.detail = paired
+            return plan
+        parts_by_group = paired
+    else:
+        parts_by_group = [(g, g + (vehicles if len(groups) == 1 else [])) for g in groups.values()]
 
     first = use[0]
     ngay_pha = next((ln.ngay_pha for ln in use if ln.ngay_pha), "") or today.strftime("%Y-%m-%d")
     loai = "" if dich_vu is None else ("DỊCH VỤ" if dich_vu else "BHYT")
     labels = []
-    for group in groups.values():
+    for group, parts in parts_by_group:
         try:
             lieu = _dose_text(group, catalog)
         except DoseConflict as exc:
@@ -219,7 +275,6 @@ def plan_label(
             plan.reason = "Không đọc được hàm lượng thuốc"
             plan.detail = ", ".join(ln.ten_thuoc for ln in group)
             return plan
-        parts = group + (vehicles if len(groups) == 1 else [])
         labels.append(
             OrderLabel(
                 so_thu_tu=(stt or "").strip(),
@@ -233,10 +288,58 @@ def plan_label(
                 ten_thuoc=brand_display(group[0]).upper(),
                 lieu=lieu,
                 thanh_phan=tuple(_component(ln) for ln in parts),
+                luu_y=_notes(group, catalog),
             )
         )
     plan.labels = labels
     return plan
+
+
+def pair_with_web(
+    drugs: list[LabelLine], vehicles: list[LabelLine], web_labels: list[WebLabel] | None
+) -> list[tuple[list[LabelLine], list[LabelLine]]] | str:
+    """Ghép thuốc với dung môi theo nhãn web: [(dòng thuốc của nhãn, dòng in ở Thành phần pha chế)].
+    Không ghép được chắc chắn thì trả lý do (chuỗi) để DS in tay."""
+    names = ", ".join(dict.fromkeys(ln.ten_thuoc for ln in drugs + vehicles))
+    if not web_labels:
+        return names
+    by_code: dict[str, list[LabelLine]] = {}
+    for ln in drugs:
+        by_code.setdefault(ln.ma_thuoc, []).append(ln)
+    veh_units: dict[str, float] = {}
+    veh_line: dict[str, LabelLine] = {}
+    for ln in vehicles:
+        veh_units[ln.ma_thuoc] = veh_units.get(ln.ma_thuoc, 0.0) + (ln.so_luong or 0)
+        veh_line.setdefault(ln.ma_thuoc, ln)
+    if "" in by_code or "" in veh_units:
+        return names + " (dòng thiếu mã dược)"
+    used: set[str] = set()
+    out = []
+    for wl in web_labels:
+        if wl.warnings or wl.decision not in WEB_DECISIONS_OK or not wl.actives or not wl.vehicle:
+            return names + " (web chưa ghép chắc chắn dung môi)"
+        group = []
+        for code in dict.fromkeys(wl.actives):
+            if code not in by_code or code in used:
+                return names + " (nhãn web không khớp dòng thuốc của app)"
+            used.add(code)
+            group += by_code[code]
+        if veh_units.get(wl.vehicle, 0) < 1:
+            return names + " (nhãn web không khớp dung môi của app)"
+        veh_units[wl.vehicle] -= 1
+        vehicle = replace(veh_line[wl.vehicle], so_luong=1.0)  # web: mỗi nhãn một chai/túi
+        extras = []
+        for code in wl.additives:
+            extra = [ln for ln in drugs + vehicles if ln.ma_thuoc == code]
+            if not extra:
+                return names + " (nhãn web không khớp dòng thuốc của app)"
+            extras += extra
+        out.append((group, group + [vehicle] + extras))
+    additive_codes = {code for wl in web_labels for code in wl.additives}
+    if used | (additive_codes & set(by_code)) != set(by_code):
+        return names + " (web thiếu nhãn cho một thuốc)"
+    # Dung môi còn dư (đơn 3 chai, web ghép 2 nhãn mỗi nhãn 1 chai): web cũng không in chai dư lên nhãn nào.
+    return out
 
 
 class DoseConflict(ValueError):
@@ -283,6 +386,17 @@ def _dose_text(group: list[LabelLine], catalog: DrugCatalog | None = None) -> st
     if ml is not None and ml > 0:
         text += f" - {fmt_num(round1(ml))} ml"
     return text
+
+
+def _notes(group: list[LabelLine], catalog: DrugCatalog | None) -> tuple[str, ...]:
+    """Lưu ý quan trọng: lấy ở danh mục của thuốc đầu tiên trong nhóm (như web lấy dòng danh mục chính)."""
+    if catalog is None:
+        return ()
+    for ln in group:
+        entry = catalog.get(ln.ma_thuoc)
+        if entry is not None:
+            return entry.label_notes()
+    return ()
 
 
 def _component(ln: LabelLine) -> Component:

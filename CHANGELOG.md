@@ -4,6 +4,18 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.9.3 (nhánh thử)
+- **Đơn nhiều thuốc kèm dung môi (2 nhãn trở lên) in được** (anh Huy 23/12): app hỏi worker cách web chia nhãn và
+  ghép dung môi cho đơn (`POST /integrations/automation/order-labels`, xem docs/automation-labels/order-labels.md),
+  rồi in đúng theo đó: mỗi thuốc một nhãn, mỗi nhãn một chai/túi dung môi web đã chọn. Một lần giữ đơn, một lần in,
+  báo web số nhãn đã in. Web chưa ghép chắc chắn (còn cảnh báo, chưa chọn dung môi), worker chưa có đường này, hoặc
+  nhãn web không khớp dòng thuốc của app: không đoán, vẫn để DS in tay. App tra lại mỗi 5 phút.
+- **Lưu ý quan trọng trên nhãn** lấy từ danh mục pha thuốc như nhãn web: dòng `[!]` = Thông tin nhãn, dòng `[*]` =
+  Bảo quản sau pha chế, bỏ dòng nào danh mục tắt hiển thị. Cần worker trả thêm các trường này trong danh mục;
+  chưa có thì để trống như trước.
+- Trang In nhãn: bộ lọc **Tất cả, Yêu cầu, Đã pha, In nhãn, Không in nhãn**, có số đơn mỗi nhóm. "Không in nhãn" là
+  đơn app không in: khoa không bật in, bị chặn, cần in tay, web đã in hoặc không ở trạng thái Đợi, máy in lỗi.
+
 ### Bản 0.9.2
 - Lệnh `--check-worker`, `--list-printers`, `--print-test-label` chạy từ cửa sổ dòng lệnh thường giờ hiện chữ (bản .exe
   dạng app cửa sổ trước đây chỉ ghi vào log). Ghi ra file thì vẫn như cũ.

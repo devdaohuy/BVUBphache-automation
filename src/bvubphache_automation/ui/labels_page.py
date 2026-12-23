@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from .. import APP_NAME
 from ..printing.label_rules import brand_display, is_vehicle, plan_label
-from ..printing.label_view import label_status, time_text
+from ..printing.label_view import FILTER_ALL, FILTERS, label_status, matches_filter, time_text, will_print
 from . import theme
 from .orders_pages import _StorePage
 from .widgets import Card, CardLabel, Pill
@@ -74,6 +74,18 @@ class LabelsPage(_StorePage):
         self._preview_img = None
         self._plans: dict[str, object] = {}
         self._rows: dict[str, dict] = {}
+
+        # Bộ lọc (anh Huy 23/12): Tất cả, Yêu cầu, Đã pha, In nhãn, Không in nhãn; số đơn mỗi nhóm trong ngoặc.
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=(0, 8))
+        ttk.Label(bar, text="Xem:").pack(side="left", padx=(0, 8))
+        self.filter = tk.StringVar(value=FILTER_ALL)
+        self._filter_buttons: dict[str, ttk.Radiobutton] = {}
+        for kind, text in FILTERS:
+            btn = ttk.Radiobutton(bar, text=text, value=kind, variable=self.filter, command=self._apply_filter)
+            btn.pack(side="left", padx=(0, 14))
+            self._filter_buttons[kind] = btn
+        self._all_rows: list[tuple[str, tuple, str, bool, bool]] = []  # (mã đơn, giá trị cột, tông, đã pha, in)
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
@@ -385,17 +397,16 @@ class LabelsPage(_StorePage):
         jobs = store.label_jobs(codes)
         inputs = store.label_inputs(codes)
         settings = self.app.settings
-        keep = self._selected
-        yview = self.tree.yview()[0]
-        self.tree.delete(*self.tree.get_children())
         self._rows.clear()
         self._plans.clear()
+        self._all_rows = []
         for index, o in enumerate(orders):
             ma_don = o["ma_don"]
             so_tt = len(orders) - index  # danh sách mới trước: đơn đầu tiên trong ngày là số 1
             stt, dv = inputs.get(ma_don, ("", None))
             lines = store.label_lines(ma_don)
-            plan = plan_label(lines, stt, dv, day, catalog)
+            web = self.printer.cached_web_labels(ma_don) if self.printer is not None else None
+            plan = plan_label(lines, stt, dv, day, catalog, web)
             self._plans[ma_don] = plan
             job = jobs.get(ma_don)
             khoa_on = bool(settings and settings.should_auto_print(o["khoa"] or ""))
@@ -412,12 +423,29 @@ class LabelsPage(_StorePage):
             thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
             loai = "" if dv is None else ("Dịch vụ" if dv else "BHYT")
             self._rows[ma_don] = {"order": o, "job": job, "stt": stt, "dv": dv, "text": text}
-            phan_loai = "Đã pha" if o.get("dp_lines") else "Yêu cầu"
-            self.tree.insert("", "end", iid=ma_don,
-                             values=(so_tt, ma_don, phan_loai, o.get("ngay_y_lenh_text") or "", o["khoa"], o["ten_bn"],
-                                     thuoc, stt, loai, text),
-                             tags=(tone,))
-        if keep and keep in self._rows:
+            da_pha = bool(o.get("dp_lines"))
+            phan_loai = "Đã pha" if da_pha else "Yêu cầu"
+            prints = will_print(job, plan.ok, plan.blocked, khoa_on)
+            values = (so_tt, ma_don, phan_loai, o.get("ngay_y_lenh_text") or "", o["khoa"], o["ten_bn"],
+                      thuoc, stt, loai, text)
+            self._all_rows.append((ma_don, values, tone, da_pha, prints))
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        """Hiện các đơn hợp bộ lọc đang chọn, ghi số đơn mỗi nhóm lên nút lọc."""
+        kind = self.filter.get()
+        for k, text in FILTERS:
+            n = sum(1 for _m, _v, _t, dp, pr in self._all_rows if matches_filter(k, dp, pr))
+            self._filter_buttons[k].configure(text=f"{text} ({n})")
+        keep = self._selected
+        yview = self.tree.yview()[0]
+        self.tree.delete(*self.tree.get_children())
+        shown = set()
+        for ma_don, values, tone, da_pha, prints in self._all_rows:
+            if matches_filter(kind, da_pha, prints):
+                self.tree.insert("", "end", iid=ma_don, values=values, tags=(tone,))
+                shown.add(ma_don)
+        if keep and keep in shown:
             self.tree.selection_set(keep)
             self.tree.see(keep)
         else:

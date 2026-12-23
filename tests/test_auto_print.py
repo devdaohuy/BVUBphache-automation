@@ -774,3 +774,79 @@ def test_pharmacist_log_has_no_ma_don(store, caplog):
     assert texts
     codes = {o["ma_don"] for o in store.label_orders("2026-12-16")}
     assert not [t for t in texts for c in codes if c in t]
+
+
+def test_label_filters():
+    from bvubphache_automation.printing.label_view import (
+        FILTER_ALL, FILTER_DA_PHA, FILTER_NO_PRINT, FILTER_PRINT, FILTER_YEU_CAU, matches_filter, will_print)
+
+    assert will_print(None, True, False, True)  # sẽ tự in
+    assert not will_print(None, True, False, False)  # khoa không bật in
+    assert not will_print(None, False, False, True)  # cần in tay
+    assert not will_print(None, True, True, True)  # bị chặn
+    assert will_print({"state": ap.PRINTED}, True, False, True)
+    assert will_print({"state": ap.UNSURE}, True, False, True)
+    for state in (ap.WEB_PRINTED, ap.WEB_OTHER, ap.BLOCKED, ap.MANUAL, ap.FAILED):
+        assert not will_print({"state": state}, True, False, True)
+    assert matches_filter(FILTER_ALL, False, False)
+    assert matches_filter(FILTER_YEU_CAU, False, True) and not matches_filter(FILTER_YEU_CAU, True, True)
+    assert matches_filter(FILTER_DA_PHA, True, False) and not matches_filter(FILTER_DA_PHA, False, False)
+    assert matches_filter(FILTER_PRINT, False, True) and not matches_filter(FILTER_PRINT, True, False)
+    assert matches_filter(FILTER_NO_PRINT, True, False) and not matches_filter(FILTER_NO_PRINT, True, True)
+
+
+MULTI = "9912160007"  # Anzatax + Gemcitabine + 3 chai Natri clorid trong file Đã pha giả
+
+
+class LabelClient(Client):
+    def __init__(self, labels=None, status=None, **kw):
+        super().__init__(**kw)
+        self.labels = labels
+        self.status = status
+        self.label_calls = 0
+
+    def get_order_labels(self, ma_don):
+        self.label_calls += 1
+        if self.status:
+            raise WorkerError("worker báo lỗi", self.status)
+        return {"ok": True, "maDon": ma_don, "labels": self.labels}
+
+
+WEB_OK = [
+    {"actives": [{"maThuoc": "4.101"}], "vehicle": {"maThuoc": "4.103"}, "decisionMode": "score", "warnings": []},
+    {"actives": [{"maThuoc": "4.102"}], "vehicle": {"maThuoc": "4.103"}, "decisionMode": "score", "warnings": []},
+]
+
+
+def test_multi_drug_with_vehicle_prints_web_labels_once(store):
+    enter(store, [MULTI])
+    c, sink = LabelClient(labels=WEB_OK), Sink()
+    p = printer(store, c, sink)
+    res = p.run_once()
+    assert res.printed == 1 and len(sink.jobs) == 1 and len(sink.jobs[0]) == 2  # một đơn, hai nhãn, một lần in
+    assert c.claims == [MULTI]
+    sent = [i for items, _ in c.reports for i in items]
+    assert sent == [dict(sent[0], maDon=MULTI, labelCount=2)]
+    assert p.run_once().printed == 0 and len(sink.jobs) == 1  # lượt sau không in lại
+
+
+def test_multi_drug_without_web_pairing_stays_manual(store):
+    enter(store, [MULTI])
+    for client in (LabelClient(status=404), LabelClient(labels=[dict(WEB_OK[0], decisionMode="ambiguous"), WEB_OK[1]]),
+                   Client()):
+        store.clear_label_job(MULTI)
+        with store._lock, store._conn:
+            store._conn.execute("DELETE FROM web_labels")
+        sink = Sink()
+        res = printer(store, client, sink).run_once()
+        assert res.printed == 0 and not sink.jobs and res.manual == 1
+        assert store.label_job(MULTI)["state"] == ap.MANUAL
+
+
+def test_web_labels_not_asked_again_within_five_minutes(store):
+    enter(store, [MULTI])
+    c = LabelClient(status=404)
+    p = printer(store, c, Sink())
+    p.run_once()
+    p.run_once()
+    assert c.label_calls == 1
