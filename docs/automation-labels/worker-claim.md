@@ -36,3 +36,17 @@ Trước khi in: nếu đơn đang được agent khác giữ và chưa hết h�
 Sau khi tra web thấy đơn "Đợi" và chưa in, app gọi `claim`. Chỉ in khi trả lời rõ ràng `claimed: true` kèm
 `claimToken`. Lỗi, hết thời gian, 404 (worker chưa có đường này), trả lời thiếu hay lạ: **không in**.
 `[label_printer] require_claim = false` chỉ để chạy thử khi worker chưa có bước giữ đơn; mặc định là true.
+
+## 6. GET /integrations/automation/catalog: danh mục pha thuốc cho app tính ml (anh chốt 23/12)
+Công thức anh Huy: ml rút = hàm lượng (mg) / nồng độ (mg/ml). App lấy danh mục qua worker để đồng bộ trực tiếp với web.
+Trả về (chỉ đọc, không có dữ liệu bệnh nhân), nối giống web: `DMThuoc.MaThuoc -> DMThuoc.DmphathuocId -> dmphathuoc`:
+```json
+{"generatedAt": "2026-12-23T09:40:00+07:00",
+ "items": [{"maThuoc": "25.00943", "dmPhaThuocId": 9, "tenThuongMai": "Docetaxel EBEWE 80mg/8ml",
+            "hamLuongMg": 80, "donViHamLuong": "mg", "nongDo": 10, "dangBaoChe": "Dung dịch"}]}
+```
+Chỉ các mã dược có DmphathuocId. Giữ nguyên giá trị như bảng (đơn vị "g" app tự đổi ra mg, NongDo trống / null để
+nguyên). App tải lại mỗi 10 phút; bản tải quá 24 giờ thì app không dùng (ô ml để trống).
+
+Bản thử: danh mục pha thuốc trên D1 staging đang trống. Chép từ production (production chỉ đọc) sang staging hai phần:
+bảng `dmphathuoc` (giữ nguyên id) và cột `DMThuoc.DmphathuocId` theo `MaThuoc`. Ghi vào staging thì hỏi anh Huy trước.

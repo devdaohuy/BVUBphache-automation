@@ -69,6 +69,13 @@ for k in KHOA:
     st.add_khoa(k)
     st.set_auto_print(k, k != KHOA[1])
 st.set_printer_name("SATO WS408 SZPL")  # máy in giả: shoot.py thay phần hỏi Windows bằng trạng thái giả
+# danh mục pha thuốc giả (mã dược giả của vector test) để nhãn có số ml
+(demo / "data" / "danh-muc-pha-thuoc.json").write_text(json.dumps({
+    "source": "dữ liệu giả", "read_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    "items": [{"ma_thuoc": "4.101", "dm_id": 2, "ten_thuong_mai": "Anzatax 100mg/16,7ml", "ham_luong_mg": 100,
+               "don_vi_ham_luong": "mg", "nong_do": 6, "dang_bao_che": "Dung dịch"},
+              {"ma_thuoc": "4.102", "dm_id": 32, "ten_thuong_mai": "Gemcitabine 1000mg", "ham_luong_mg": 1000,
+               "don_vi_ham_luong": "mg", "nong_do": 38, "dang_bao_che": "Bột"}]}, ensure_ascii=False), encoding="utf-8")
 print("web_status:", len(found), "found,", len(missing), "missing")
 # cấu hình mẫu của app (tạm dừng khi mở, không gửi worker, không in)
 cfg = (repo / "src/bvubphache_automation/resources/config.example.toml").read_text(encoding="utf-8")

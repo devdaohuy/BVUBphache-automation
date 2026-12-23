@@ -167,6 +167,7 @@ class AutoPrinter:
         worker_host: str = "",
         probe: Callable[[str], Any] | None = None,
         catalog: Any = None,
+        catalog_sync: Any = None,
     ):
         self.store = store
         self.settings = settings
@@ -177,6 +178,7 @@ class AutoPrinter:
         self.probe = probe if probe is not None else (default_probe if sink is None else None)
         self.printer_state: Any = None  # gdi.PrinterStatus của lượt gần nhất
         self.catalog_file = catalog  # catalog.CatalogFile (danh mục pha thuốc để tính ml), có thể None
+        self.catalog_sync = catalog_sync  # catalog.CatalogSync: tải danh mục từ worker
         self._last_problem = ""
         self._now = now
         self.worker_host = worker_host
@@ -247,6 +249,15 @@ class AutoPrinter:
                     client = self._client_factory()
                 except Exception as exc:  # noqa: BLE001
                     res.error = f"không tạo được kết nối worker: {exc}"
+            if self.catalog_sync is not None:
+                # Tải danh mục pha thuốc từ worker, cả khi in tự động đang tạm dừng (xem trước nhãn có số ml).
+                sync_client = client
+                if sync_client is None:
+                    try:
+                        sync_client = self._client_factory()
+                    except Exception:  # noqa: BLE001
+                        sync_client = None
+                self.catalog_sync.maybe_sync(sync_client)
             if client is not None:
                 self._report_pending(client, res, now)
 

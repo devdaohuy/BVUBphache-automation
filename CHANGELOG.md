@@ -27,7 +27,9 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   theo mã dược giống web (DMThuoc.MaThuoc -> DmphathuocId -> dmphathuoc), hàm lượng một lọ lấy ở danh mục (đơn vị g
   đổi ra mg), làm tròn một chữ số như web. Thuốc không có trong danh mục, danh mục không có nồng độ, hoặc các lọ trong
   một nhãn khác nồng độ: để trống ô ml, không đoán. Hàm lượng ở danh mục khác tên thuốc: không in tự động (in tay).
-  Danh mục đọc từ `data/danh-muc-pha-thuoc.json` cạnh file .exe (không nằm trong mã nguồn), đọc lại khi file đổi.
+  Danh mục lấy qua worker (`GET /integrations/automation/catalog`, anh chốt 23/12: đồng bộ trực tiếp với web), tải lại
+  mỗi 10 phút, lưu bản gần nhất ở `data/danh-muc-pha-thuoc.json`. Bản lưu quá 24 giờ thì không dùng (ô ml để trống).
+  Khung Máy in nhãn ghi danh mục lấy từ web lúc nào.
 - Sửa lỗi bản 0.8: eHospital ghi hàm lượng Docetaxel EBEWE là "10mg/ml" (nồng độ), app hiểu nhầm là 10 mg một lọ.
   Giờ cột hàm lượng dạng "mg/ml" được bỏ qua và đọc ở tên thuốc (80mg/8ml -> 80 mg). Bản 0.8 chưa in thật lần nào.
 - In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên

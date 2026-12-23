@@ -219,7 +219,7 @@ def test_catalog_file_reload(tmp_path):
 
     from bvubphache_automation.printing.catalog import CatalogFile
 
-    f = CatalogFile(tmp_path / "danh-muc-pha-thuoc.json")
+    f = CatalogFile(tmp_path / "danh-muc-pha-thuoc.json", max_age=None)
     assert f.get() is None
     f.path.write_text(json.dumps({"items": [{"ma_thuoc": "1", "ham_luong_mg": 80, "nong_do": 10}]}), encoding="utf-8")
     assert f.get().get("1").nong_do == 10
@@ -241,3 +241,39 @@ def test_catalog_strength_disagreeing_with_name_goes_manual():
     bad = cat_line("99.001", "Docetaxel EBEWE 20mg/2ml", "Docetaxel", "10mg/ml", 1)  # mã dược của lọ 80mg
     plan = plan_label([bad], "1", True, TODAY, catalog=CAT)
     assert not plan.ok and "danh mục" in plan.reason and "80 mg" in plan.detail
+
+
+def test_catalog_sync_from_worker_and_age_limit(tmp_path):
+    from datetime import timedelta
+
+    from bvubphache_automation.printing.catalog import CatalogFile, CatalogSync
+
+    now = {"t": datetime(2026, 12, 23, 9, 0)}
+
+    class C:
+        fail = False
+
+        def get_catalog(self):
+            if self.fail:
+                raise RuntimeError("502")
+            return {"items": [{"maThuoc": "99.004", "dmPhaThuocId": 23, "tenThuongMai": "Gemzar 1g", "hamLuongMg": 1,
+                               "donViHamLuong": "g", "nongDo": 38, "dangBaoChe": "Bột"}]}
+
+    path = tmp_path / "danh-muc-pha-thuoc.json"
+    sync = CatalogSync(path, seconds=0, now=lambda: now["t"])
+    files = CatalogFile(path, now=lambda: now["t"])
+    c = C()
+    assert sync.maybe_sync(c) and files.get().get("99.004").ham_luong_mg == 1000
+    # worker lỗi: giữ bản cũ còn hạn
+    c.fail = True
+    now["t"] += timedelta(hours=5)
+    assert not sync.maybe_sync(c) and sync.last_error and files.get() is not None
+    # quá 24 giờ không tải được: không dùng, ô ml để trống
+    now["t"] += timedelta(hours=20)
+    assert files.get() is None and "24 giờ" in files.error
+    assert not sync.maybe_sync(None)
+    # trả lời sai dạng: không ghi đè file
+    c.fail = False
+    c.get_catalog = lambda: {"x": 1}
+    before = path.read_text(encoding="utf-8")
+    assert not sync.maybe_sync(c) and path.read_text(encoding="utf-8") == before

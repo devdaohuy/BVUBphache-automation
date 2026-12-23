@@ -42,6 +42,14 @@ def drug_names(lines) -> str:
     return ", ".join(names)
 
 
+def catalog_note(n: int, read_at: str) -> str:
+    """Dòng cho DS biết danh mục pha thuốc (tính ml) lấy từ web lúc nào."""
+    when = ""
+    if len(read_at or "") >= 16 and read_at[4] == "-" and read_at[7] == "-":
+        when = f" lúc {read_at[11:16]} {read_at[8:10]}/{read_at[5:7]}"
+    return f"danh mục pha thuốc (tính ml) lấy từ web{when}, {n} thuốc có nồng độ"
+
+
 def today() -> datetime:
     """Ngày của trang (công cụ chụp ảnh thay hàm này để dùng ngày của dữ liệu giả)."""
     return datetime.now()
@@ -223,10 +231,10 @@ class LabelsPage(_StorePage):
         if p is not None and p.catalog_file is not None:
             cat = p.catalog()
             if cat is not None:
-                when = f", {cat.read_at[:10]}" if cat.read_at else ""
-                parts.append(f"danh mục pha thuốc {cat.with_concentration} thuốc có nồng độ{when}")
+                parts.append(catalog_note(cat.with_concentration, cat.read_at))
             else:
-                parts.append("chưa có danh mục pha thuốc nên ô ml trên nhãn để trống")
+                err = getattr(p.catalog_file, "error", "") or "chưa lấy được từ web"
+                parts.append(f"danh mục pha thuốc {err} nên ô ml trên nhãn để trống")
         state = p.printer_state if p is not None else None
         if state is not None and state.found:
             if state.port:
