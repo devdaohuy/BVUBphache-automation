@@ -88,12 +88,12 @@ class LabelsPage(_StorePage):
         for col, text, width, stretch in (
             ("so_tt", "STT", 40, False),
             ("ma_don", "Mã đơn", 100, False),
-            ("phan_loai", "Phân loại", 72, False),
-            ("ngay_y_lenh", "Ngày y lệnh", 118, False),
+            ("phan_loai", "Phân loại", 80, False),
+            ("ngay_y_lenh", "Ngày y lệnh", 138, False),
             ("khoa", "Khoa", 110, True),
             ("ten", "Bệnh nhân", 110, True),
             ("thuoc", "Thuốc trên nhãn", 140, True),
-            ("stt", "STT pha chế", 78, False),
+            ("stt", "STT pha chế", 88, False),
             ("loai", "Loại", 62, False),
             ("trang_thai", "Trạng thái", 190, True),
         ):
