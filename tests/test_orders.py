@@ -60,6 +60,22 @@ def make(tmp_path):
 # ---------------------------------------------------------------- đọc file
 
 
+def _okey(r):
+    return r["MaDon"] or f"BN:{r['MaBN']}|{r['NgayYLenh']}"
+
+
+def _drug(r):
+    return f"M:{r['MaThuoc']}" if r.get("MaThuoc") else f"T:{' '.join(str(r.get('TenThuoc') or '').split()).upper()}"
+
+
+def kept_yc(yc_rows, dp_rows):
+    """Dòng Yêu cầu pha app giữ lại: bỏ thuốc không có trong Đã pha của cùng đơn (quy tắc 23/12)."""
+    dp = {}
+    for r in dp_rows:
+        dp.setdefault(_okey(r), set()).add(_drug(r))
+    return [r for r in yc_rows if _okey(r).startswith("BN:") or _okey(r) not in dp or _drug(r) in dp[_okey(r)]]
+
+
 def test_read_export_keeps_every_column_and_web_rows():
     data = excel.read_export(DA_PHA)
     assert data.format == "DA_PHA"
@@ -102,9 +118,11 @@ def test_ingest_both_files_and_group_orders(tmp_path):
     assert res.files_read == 2 and res.new_lines > 0 and res.new_orders > 0
     yc = excel.read_export(YEU_CAU)
     dp = excel.read_export(DA_PHA)
-    assert store.stats()["lines"] == len(yc.rows) + len(dp.rows)
+    kept = kept_yc(yc.rows, dp.rows)
+    assert len(kept) < len(yc.rows)  # file mẫu có thuốc yêu cầu không có trong Đã pha
+    assert store.stats()["lines"] == len(kept) + len(dp.rows)
     orders = store.orders()
-    assert {o.order_key for o in orders} == {r["MaDon"] or f"BN:{r['MaBN']}|{r['NgayYLenh']}" for r in yc.rows + dp.rows}
+    assert {o.order_key for o in orders} == {_okey(r) for r in yc.rows + dp.rows}
     both = next(o for o in orders if o.yc_lines and o.dp_lines)
     lines = store.lines_for([both.order_key])[both.order_key]
     assert {line.format for line in lines} == {"YEU_CAU_PHA", "DA_PHA"}
@@ -220,7 +238,7 @@ def test_history_marks_sent_lines_and_worker(tmp_path):
     ]
     hist.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
     res = ing.scan()
-    assert res.sent_marked == len(excel.read_export(YEU_CAU).rows)
+    assert res.sent_marked == len(kept_yc(excel.read_export(YEU_CAU).rows, excel.read_export(DA_PHA).rows))
     orders = {o.order_key: o for o in store.orders()}
     o = orders["9912160001"]
     assert o.web_created and o.sent_lines == o.yc_lines
@@ -241,7 +259,8 @@ def test_drugs_grouped_without_duplicates(tmp_path):
     drugs = store.drugs()
     keys = [d.key for d in drugs]
     assert len(keys) == len(set(keys))
-    ma = {r["MaThuoc"] for r in excel.read_export(YEU_CAU).rows + excel.read_export(DA_PHA).rows}
+    dp_rows = excel.read_export(DA_PHA).rows
+    ma = {r["MaThuoc"] for r in kept_yc(excel.read_export(YEU_CAU).rows, dp_rows) + dp_rows}
     assert {d.ma_thuoc for d in drugs} == ma
     pac = next(d for d in drugs if d.ma_thuoc == "4.101")
     assert pac.dp_total > 0 and pac.yc_total > 0 and pac.lots >= 1

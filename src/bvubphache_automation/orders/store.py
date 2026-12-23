@@ -10,7 +10,9 @@ lần cuối thấy. Mỗi file đã đọc ghi một dòng trong bảng files (
 Quy tắc Yêu cầu / Đã pha (anh Huy 23/12): đơn Yêu cầu pha (1903) là hàng đợi; đơn Đã pha (1902) cập nhật chính đơn
 yêu cầu cùng mã đơn (chưa có thì thành đơn mới). Vì vậy:
   - thông tin đơn (khoa, bệnh nhân, ngày y lệnh) lấy từ dòng Đã pha nếu có, không có mới lấy từ Yêu cầu pha;
-  - nhập lại file Yêu cầu pha mà đơn đó đã có Đã pha thì không cập nhật, không thêm dòng (đếm vào kept_da_pha).
+  - nhập lại file Yêu cầu pha mà đơn đó đã có Đã pha thì không cập nhật, không thêm dòng (đếm vào kept_da_pha);
+  - thuốc có trong Yêu cầu pha mà không có trong Đã pha của cùng đơn thì bỏ dòng Yêu cầu đó (Đã pha là chuẩn, đã
+    online trên eHospital), đếm vào removed_yc.
 """
 
 from __future__ import annotations
@@ -209,6 +211,7 @@ class UpsertResult:
     updated_lines: int = 0
     new_orders: int = 0
     kept_da_pha: int = 0  # dòng Yêu cầu pha bỏ qua vì đơn đã có Đã pha
+    removed_yc: int = 0  # dòng Yêu cầu pha đã bỏ vì thuốc không có trong Đã pha của đơn
     new_raw_indexes: list[int] = field(default_factory=list)  # số dòng Excel của dòng thuốc mới thêm
 
 
@@ -388,8 +391,22 @@ class OrderStore:
                     )
                     result.updated_lines += 1
             result.new_orders = len(new_orders)
+            result.removed_yc = self._drop_request_lines_missing_from_da_pha()
             self.revision += 1
         return result
+
+    def _drop_request_lines_missing_from_da_pha(self) -> int:
+        """Bỏ dòng Yêu cầu pha của đơn đã có Đã pha mà thuốc (mã thuốc, không có mã thì tên) không có trong Đã pha.
+        Gọi trong cùng giao dịch với upsert_lines."""
+        key = _drug_key_sql()
+        cur = self._conn.execute(
+            f"DELETE FROM lines WHERE format = 'YEU_CAU_PHA' AND order_key NOT LIKE 'BN:%'"
+            f" AND order_key IN (SELECT order_key FROM lines WHERE format = 'DA_PHA')"
+            f" AND NOT EXISTS (SELECT 1 FROM lines AS d WHERE d.format = 'DA_PHA' AND d.order_key = lines.order_key"
+            f" AND {key.replace('ma_thuoc', 'd.ma_thuoc').replace('ten_thuoc', 'd.ten_thuoc')}"
+            f" = {key.replace('ma_thuoc', 'lines.ma_thuoc').replace('ten_thuoc', 'lines.ten_thuoc')})"
+        )
+        return int(cur.rowcount or 0)
 
     def mark_lines_sent(self, keys: Iterable[tuple[str, str]], when: str, worker: str, job_id: str | None) -> int:
         """Đánh dấu dòng (loại file, khóa dòng) đã gửi lên app web. Giữ lần gửi đầu tiên."""

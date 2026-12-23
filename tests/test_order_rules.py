@@ -81,3 +81,19 @@ def test_request_lines_still_update_before_da_pha(tmp_path):
     assert up.updated_lines == 1 and up.kept_da_pha == 0
     (o,) = store.label_orders(DAY)
     assert o["ten_bn"] == "BN GIẢ B"
+
+
+def test_request_drug_missing_from_da_pha_is_dropped(tmp_path):
+    store = OrderStore(tmp_path / "db.sqlite3")
+    load(store, "YEU_CAU_PHA", [
+        row("YEU_CAU_PHA", "D1", "T1"), row("YEU_CAU_PHA", "D1", "T2"),
+        row("YEU_CAU_PHA", "D2", "T1"), row("YEU_CAU_PHA", "D2", "T3"),
+    ])
+    up = load(store, "DA_PHA", [row("DA_PHA", "D1", "T1")])
+    assert up.removed_yc == 1  # T2 của D1 không có trong Đã pha
+    assert sorted((ln.format, ln.ma_thuoc) for ln in store.label_lines("D1")) == [
+        ("DA_PHA", "T1"), ("YEU_CAU_PHA", "T1")]
+    # Đơn chưa có Đã pha giữ nguyên mọi dòng yêu cầu.
+    assert sorted(ln.ma_thuoc for ln in store.label_lines("D2")) == ["T1", "T3"]
+    (s,) = [o for o in store.orders(DAY) if o.ma_don == "D1"]
+    assert s.yc_lines == 1 and s.dp_lines == 1

@@ -4,7 +4,7 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
-### Chưa phát hành (sau 0.9.1)
+### Bản 0.9.2
 - Lệnh `--check-worker`, `--list-printers`, `--print-test-label` chạy từ cửa sổ dòng lệnh thường giờ hiện chữ (bản .exe
   dạng app cửa sổ trước đây chỉ ghi vào log). Ghi ra file thì vẫn như cũ.
 - Nhật ký dược sĩ (mục "Việc gần đây", file nhat-ky) không ghi mã đơn ở các dòng in nhãn nữa; mã đơn xem ở trang
@@ -14,7 +14,9 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   (dd/mm/yyyy giờ:phút:giây). Cột STT cũ đổi tên thành "STT pha chế". Có thanh kéo ngang cho màn hình nhỏ.
 - Quy tắc Yêu cầu / Đã pha (anh Huy 23/12) trong kho đơn của app: đơn Yêu cầu pha là hàng đợi, đơn Đã pha cập nhật chính
   đơn yêu cầu cùng mã đơn (chưa có thì thành đơn mới). Thông tin đơn (khoa, bệnh nhân, ngày y lệnh) lấy từ dòng Đã pha
-  nếu có. Nhập lại file Yêu cầu pha mà đơn đã có Đã pha thì không cập nhật, không thêm dòng vào đơn đó.
+  nếu có (ghi đè thông tin từ Yêu cầu pha). Nhập lại file Yêu cầu pha mà đơn đã có Đã pha thì không cập nhật, không
+  thêm dòng vào đơn đó. Thuốc có trong Yêu cầu pha mà không có trong Đã pha của cùng đơn thì bỏ dòng đó (Đã pha là
+  chuẩn, đã online trên eHospital).
 
 ### Bản 0.9.1
 - Sửa lỗi bản 0.9.0: lệnh `--check-worker` (và `--list-printers`) dừng với UnicodeEncodeError khi in tiếng Việt ra

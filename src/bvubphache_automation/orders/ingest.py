@@ -238,8 +238,10 @@ class OrderIngestor:
         result.new_lines += up.new_lines
         result.new_orders += up.new_orders
         log.info(
-            "Danh sách đơn: đọc %s (%s) %d dòng, %d dòng mới, %d đơn mới, %d dòng bỏ, %d dòng giữ theo Đã pha, %.2fs",
+            "Danh sách đơn: đọc %s (%s) %d dòng, %d dòng mới, %d đơn mới, %d dòng bỏ, %d dòng giữ theo Đã pha, %d dòng yêu cầu bỏ"
+            " (không có trong Đã pha), %.2fs",
             c.path.name, c.fmt, len(data.rows), up.new_lines, up.new_orders, len(data.invalid_rows), up.kept_da_pha,
+            up.removed_yc,
             time.monotonic() - started,
         )
         new_issues = {i: issues.get(i, []) for i in up.new_raw_indexes}
