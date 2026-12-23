@@ -172,3 +172,22 @@ def test_check_worker_command_holds_and_releases(tmp_path, capsys):
     out = capsys.readouterr().out
     assert calls == ["/drug-catalog", "/orders/lookup", "/label-holds", "/label-holds/release"]
     assert "1 mã có nồng độ" in out and "ĐƯỢC giữ" in out and "đã nhả" in out and "Không in nhãn nào" in out
+
+
+def test_check_worker_output_never_crashes_on_cp1252_console(monkeypatch):
+    """Console Windows cp1252 không in được "ụ": lệnh kiểm tra không được dừng vì lỗi in (lỗi bản 0.9.0.dev1)."""
+    import io
+    import sys
+
+    from bvubphache_automation import main as m
+    from bvubphache_automation.worker import check
+
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    check._out("1. Danh mục pha thuốc: 36 mã dược")  # trước khi đổi: không raise, in bản bỏ dấu
+    m._console_utf8()  # sau khi đổi sang UTF-8: in đủ dấu
+    check._out("2. Tra đơn TEST-DON-20: trạng thái Đợi")
+    sys.stdout.flush()
+    text = raw.getvalue()
+    assert b"1. Danh m?c" in text and "Đợi".encode("utf-8") in text

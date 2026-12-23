@@ -4,7 +4,11 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
-### Bản 0.9.0 (đang thử, nhánh feature/in-luon-may-in)
+### Bản 0.9.1
+- Sửa lỗi bản 0.9.0: lệnh `--check-worker` (và `--list-printers`) dừng với UnicodeEncodeError khi in tiếng Việt ra
+  console Windows (cp1252). App đổi console sang UTF-8 khi chạy, chữ không in được thì thay bằng dấu ?, không dừng lệnh.
+
+### Bản 0.9.0
 - **Không bao giờ in dư nhãn** (anh Huy 23/12: in dư thì pha hai lần, mất thuốc). Rà lại toàn bộ đường in:
   - App chỉ in khi app web vừa trả lời rõ ràng: đơn có trên web, trạng thái **Đợi**, số lần in nhãn = 0, chưa có giờ
     in. Trả lời thiếu số lần in, thiếu trạng thái, giá trị lạ, mất mạng, hết thời gian, lỗi: không in.

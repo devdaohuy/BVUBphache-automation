@@ -135,7 +135,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _console_utf8() -> None:
+    """Console Windows mặc định cp1252 không in được tiếng Việt: đổi stdout/stderr sang UTF-8, chữ không in được thì
+    thay bằng dấu ?, không bao giờ làm lệnh dừng vì lỗi in."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001 - không có console (bản không cửa sổ) hoặc luồng không đổi được
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _console_utf8()
     args = parse_args(argv)
     base = app_base_dir()
     config_file = (args.config or base / "config.toml").resolve()

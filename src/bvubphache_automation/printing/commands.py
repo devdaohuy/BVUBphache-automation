@@ -14,8 +14,14 @@ log = logging.getLogger(__name__)
 
 
 def _out(line: str) -> None:
-    print(line, flush=True)
     log.info(line)
+    try:
+        print(line, flush=True)
+    except Exception:  # noqa: BLE001 - console không in được chữ này: in bản bỏ dấu, không để lệnh dừng giữa chừng
+        try:
+            print(line.encode("ascii", "replace").decode("ascii"), flush=True)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def list_printers_cmd() -> int:
