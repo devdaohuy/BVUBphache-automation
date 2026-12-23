@@ -295,9 +295,9 @@ def test_label_notes_from_catalog_like_web():
     data = from_worker({"items": [
         {"id": 1, "maThuoc": ["99.101"], "tenThuongMai": "Bestdocel 20mg/1ml", "hamLuongMg": 20, "nongDoMgMl": 20,
          "thongTinNhan": "Sử dụng trong 24 giờ kể từ lúc pha", "hienThiThongTinNhan": 1,
-         "baoQuanSauPhaChe": "Bảo quản từ 2 - 8°C", "hienThiBaoQuanSauPhaChe": 1},
+         "baoQuanSauPhaChe": "Bảo quản từ 2 - 8°C", "hienThiBaoQuanSauPhaChe": True},
         {"id": 2, "maThuoc": ["99.102"], "tenThuongMai": "Anzatax 30mg/5ml", "hamLuongMg": 30, "nongDoMgMl": 6,
-         "thongTinNhan": "Sử dụng trong 24 giờ kể từ lúc pha", "hienThiThongTinNhan": 0,
+         "thongTinNhan": "Sử dụng trong 24 giờ kể từ lúc pha", "hienThiThongTinNhan": False,
          "baoQuanSauPhaChe": "Bảo quản từ 2 - 8°C"},
         {"id": 3, "maThuoc": ["99.103"], "tenThuongMai": "Thuốc cũ 50mg", "hamLuongMg": 50, "nongDoMgMl": 5,
          "thongTinNhan": "null", "baoQuanSauPhaChe": None},

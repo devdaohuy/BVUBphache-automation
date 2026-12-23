@@ -54,3 +54,14 @@ Trả lời 200:
 App in nhãn web chỉ khi mọi nhãn có `decisionMode` là `auto` hoặc `score`, `warnings` rỗng, có dung môi, mỗi thuốc
 chính của đơn nằm trên đúng một nhãn và số chai/túi web dùng không quá số trong đơn. Không thì đơn vẫn để DS in tay.
 App tra lại mỗi 5 phút cho đơn còn chờ. Giữ đơn (label-holds) và báo đã in (`labelCount` = số nhãn) không đổi.
+
+## Đối chiếu với worker staging (23/12, commit a2a9935)
+
+- Danh mục trả `thongTinNhan`, `baoQuanSauPhaChe` và hai cờ `hienThi...` dạng true/false (trống coi là bật như
+  aggregateLabels). App bỏ dòng có cờ false.
+- `order-labels` trả đúng `labels[].actives[].maThuoc`, `vehicle.maThuoc` (kèm tenThuoc, soLuong, donViTinh, soLo,
+  hanDung, volumeMl), `additives`, `decisionMode`, `warnings`; thêm `warnings` và `unmatched` cấp đơn. Cảnh báo cấp
+  đơn đã gộp vào từng nhãn: `DrugNotInCatalog` (thuốc chưa nối danh mục), `UnusedVehicle` (dung môi không lên nhãn
+  nào), `DoseReview` (đơn chờ chỉnh liều). 404 khi không có đơn, 503 khi chưa đọc được.
+- Theo phiên Mac: app giữ đơn trước rồi mới hỏi order-labels để in (app 0.9.3 hỏi lại ngay sau khi giữ đơn, không in
+  theo bản tra cũ); chỉ in khi mọi nhãn đều đạt; không có nhãn thì không in; không in thì nhả giữ.

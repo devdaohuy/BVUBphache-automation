@@ -101,6 +101,7 @@ class LabelPlan:
     reason: str = ""  # lời dễ hiểu cho DS
     detail: str = ""  # chi tiết (tên thuốc), không có tên bệnh nhân
     source: str = ""  # file dùng để dựng: DA_PHA hoặc YEU_CAU_PHA
+    from_web: bool = False  # nhãn chia theo cách web ghép dung môi (phải hỏi lại web sau khi giữ đơn)
 
     @property
     def ok(self) -> bool:
@@ -257,6 +258,7 @@ def plan_label(
             plan.detail = paired
             return plan
         parts_by_group = paired
+        plan.from_web = True
     else:
         parts_by_group = [(g, g + (vehicles if len(groups) == 1 else [])) for g in groups.values()]
 

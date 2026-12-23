@@ -850,3 +850,30 @@ def test_web_labels_not_asked_again_within_five_minutes(store):
     p.run_once()
     p.run_once()
     assert c.label_calls == 1
+
+
+def test_multi_label_asks_web_again_after_hold_and_releases_if_changed(store):
+    enter(store, [MULTI])
+
+    class Changing(LabelClient):
+        def get_order_labels(self, ma_don):
+            self.label_calls += 1
+            if self.label_calls == 1:
+                return {"ok": True, "maDon": ma_don, "labels": WEB_OK}
+            # Sau khi giữ đơn: web đổi ý, còn cảnh báo dung môi dư.
+            return {"ok": True, "maDon": ma_don, "labels": [dict(x, warnings=["UnusedVehicle"]) for x in WEB_OK]}
+
+    c, sink = Changing(), Sink()
+    res = printer(store, c, sink).run_once()
+    assert res.printed == 0 and not sink.jobs and res.manual == 1
+    assert c.claims == [MULTI] and c.released and c.released[0][0] == MULTI  # đã nhả giữ
+    assert c.label_calls == 2
+    assert store.label_job(MULTI)["state"] == ap.MANUAL
+
+
+def test_multi_label_print_uses_fresh_web_answer(store):
+    enter(store, [MULTI])
+    c, sink = LabelClient(labels=WEB_OK), Sink()
+    printer(store, c, sink).run_once()
+    assert c.label_calls == 2 and len(sink.jobs[0]) == 2  # một lần tra để xem, một lần ngay sau khi giữ đơn
+    assert not c.released  # in xong: báo đã in (worker tự nhả)

@@ -133,7 +133,7 @@ class DrugCatalog:
 
 def _note(text: Any, show: Any) -> str:
     """Chữ Lưu ý của danh mục: bỏ khi cờ hiển thị là 0 (như web: thiếu cờ thì coi như hiện), bỏ "null"."""
-    if show is not None and _num(show) == 0:
+    if show is False or (show is not None and not isinstance(show, bool) and _num(show) == 0):
         return ""
     value = " ".join(str(text or "").split())
     return "" if value.lower() in ("", "null", "none") else value

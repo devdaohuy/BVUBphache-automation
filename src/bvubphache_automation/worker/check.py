@@ -44,7 +44,9 @@ def check_worker_cmd(cfg: Config, base_dir: Path, ma_don: str, agent: str) -> in
     try:
         data = from_worker(client.get_catalog(), datetime.now())
         cat = DrugCatalog.from_json(data)
-        _out(f"1. Danh mục pha thuốc: {len(cat.entries)} mã dược, {cat.with_concentration} mã có nồng độ để tính ml")
+        notes = sum(1 for e in cat.entries.values() if e.label_notes())
+        _out(f"1. Danh mục pha thuốc: {len(cat.entries)} mã dược, {cat.with_concentration} mã có nồng độ để tính ml,"
+             f" {notes} mã có Lưu ý quan trọng")
     except Exception as exc:  # noqa: BLE001
         ok = False
         _out(f"1. Danh mục pha thuốc: LỖI {exc}")
@@ -73,5 +75,16 @@ def check_worker_cmd(cfg: Config, base_dir: Path, ma_don: str, agent: str) -> in
     except Exception as exc:  # noqa: BLE001
         ok = False
         _out(f"3. Xin giữ đơn: LỖI {exc}")
+    try:
+        data = client.get_order_labels(ma_don)
+        labels = data.get("labels") if isinstance(data, dict) else None
+        labels = labels if isinstance(labels, list) else []
+        sure = [x for x in labels if isinstance(x, dict) and not x.get("warnings")
+                and x.get("decisionMode") in ("auto", "score") and x.get("vehicle")]
+        _out(f"5. Cách web chia nhãn: {len(labels)} nhãn, {len(sure)} nhãn ghép chắc chắn dung môi")
+    except WorkerError as exc:
+        _out(f"5. Cách web chia nhãn: chưa lấy được (mã {exc.status})")
+    except Exception as exc:  # noqa: BLE001
+        _out(f"5. Cách web chia nhãn: LỖI {exc}")
     _out("Không in nhãn nào trong lần kiểm tra này.")
     return 0 if ok else 1
