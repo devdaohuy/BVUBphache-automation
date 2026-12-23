@@ -7,6 +7,8 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 ### Chưa phát hành (sau 0.9.1)
 - Lệnh `--check-worker`, `--list-printers`, `--print-test-label` chạy từ cửa sổ dòng lệnh thường giờ hiện chữ (bản .exe
   dạng app cửa sổ trước đây chỉ ghi vào log). Ghi ra file thì vẫn như cũ.
+- Nhật ký dược sĩ (mục "Việc gần đây", file nhat-ky) không ghi mã đơn ở các dòng in nhãn nữa; mã đơn xem ở trang
+  In nhãn.
 
 ### Bản 0.9.1
 - Sửa lỗi bản 0.9.0: lệnh `--check-worker` (và `--list-printers`) dừng với UnicodeEncodeError khi in tiếng Việt ra
