@@ -155,6 +155,8 @@ enabled = false
 # Chỉ in khi worker giữ đơn thành công (chống in hai nhãn khi DS bấm in trên web cùng lúc). Worker chưa có bước giữ
 # đơn thì app không in gì. Chỉ đặt false để chạy thử.
 require_claim = true
+# Chỉ in đơn đã có trong file Đã pha (1902) để nhãn có số lô, hạn dùng. Đơn mới có trong Yêu cầu pha thì chờ.
+only_da_pha = true
 # Mỗi bao nhiêu giây xét đơn mới để in (3 - 600).
 poll_seconds = 10
 # Tên máy báo lên web cùng lần in. Trống = tên máy tính.

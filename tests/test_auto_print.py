@@ -190,7 +190,7 @@ def test_print_test_uses_sink(store):
 def test_prints_unprinted_skips_web_printed_and_reports(store):
     enter(store, SINGLE)
     c, sink = Client(printed={"9912160005"}, missing={"9912160010"}), Sink()
-    p = printer(store, c, sink)
+    p = printer(store, c, sink, cfg=lp(only_da_pha=False))  # 9912160010 chỉ có trong Yêu cầu pha
     res = p.run_once()
     assert c.lookups and set(c.lookups[0]) == set(SINGLE)
     assert res.printed == 2 and res.web_printed == 1 and res.waiting_web == 1
@@ -281,7 +281,7 @@ def _add_brand(store, data):
 def test_printing_off_only_previews(store):
     enter(store, SINGLE)
     c, sink = Client(), Sink()
-    res = printer(store, c, sink, cfg=lp(enabled=False)).run_once()
+    res = printer(store, c, sink, cfg=lp(enabled=False, only_da_pha=False)).run_once()
     assert res.ready_preview == len(SINGLE) and not sink.jobs and not c.lookups and not c.reports
 
 
@@ -708,3 +708,47 @@ def test_client_claim_payload():
     assert e.value.status == 409 and e.value.data["reason"] == "printed"
     client.release_claim("9900000001", "MAY", "h1234567890abcdef")
     assert calls[2][0].endswith("/label-holds/release") and calls[2][1]["holdId"] == "h1234567890abcdef"
+
+
+
+# ---------------------------------------------------------------- chỉ in đơn đã có trong Đã pha (anh Huy 23/12)
+
+
+def test_only_orders_in_da_pha_are_printed(store):
+    """9912160010 chỉ có trong Yêu cầu pha: chờ, không tra web, không giữ đơn, không ghi sổ. Đơn có Đã pha: in, nhãn có
+    số lô và hạn dùng."""
+    enter(store, ["9912160004", "9912160010"])
+    c, sink = Client(), Sink()
+    res = printer(store, c, sink).run_once()
+    assert res.waiting_da_pha == 1 and res.printed == 1
+    assert "9912160010" not in [m for batch in c.lookups for m in batch] and c.claims == ["9912160004"]
+    assert store.label_job("9912160010") is None
+    label = sink.jobs[0][0]
+    assert label.ma_don == "9912160004" and any(comp.lo for comp in label.thanh_phan)
+
+
+def test_da_pha_arrives_later_then_prints(store):
+    code = "9912160010"
+    enter(store, [code])
+    c, sink = Client(), Sink()
+    p = printer(store, c, sink)
+    assert p.run_once().printed == 0 and not sink.jobs
+
+    # File Đã pha về sau có đơn này: lượt sau in (dữ liệu giả: chép dòng Yêu cầu pha thành Đã pha, thêm lô)
+    with store._lock, store._conn:
+        rows = store._conn.execute("SELECT * FROM lines WHERE ma_don = ?", (code,)).fetchall()
+        cols = [d[0] for d in store._conn.execute("SELECT * FROM lines LIMIT 1").description]
+        for row in rows:
+            data = dict(zip(cols, row))
+            data.pop("id", None)
+            data["format"] = "DA_PHA"
+            data["order_key"] = (data.get("order_key") or "") + "-dp"
+            if "line_key" in data:
+                data["line_key"] = (data.get("line_key") or "") + "-dp"
+            keys = ", ".join(data)
+            store._conn.execute(f"INSERT INTO lines ({keys}) VALUES ({', '.join('?' * len(data))})", list(data.values()))
+    assert p.run_once().printed == 1
+
+
+def test_label_status_waiting_da_pha():
+    assert "Đã pha" in label_status(None, "", None, True, True, waiting_da_pha=True)[0]

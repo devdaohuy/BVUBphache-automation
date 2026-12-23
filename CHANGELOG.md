@@ -35,6 +35,8 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   Giờ cột hàm lượng dạng "mg/ml" được bỏ qua và đọc ở tên thuốc (80mg/8ml -> 80 mg). Bản 0.8 chưa in thật lần nào.
 - Lệnh kiểm tra worker không in gì: `BVUBphache-automation.exe --check-worker TEST-DON-20` đọc danh mục, tra đơn, xin
   giữ rồi nhả ngay đơn đó bằng khóa thật của app (dùng với đơn [TEST] trên bản thử).
+- **Chỉ in đơn đã có trong file Đã pha** (1902), để nhãn có số lô và hạn dùng (anh Huy 23/12, `only_da_pha = true`).
+  Đơn mới có trong Yêu cầu pha thì ghi "Chờ file Đã pha", không tra web, không giữ đơn. App vẫn chỉ in khi web còn "Đợi".
 - In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên
   nhãn và không gửi lên web. Khóa `require_stt`, `require_dich_vu` cũ trong config.toml không còn dùng.
 - Khung **Máy in nhãn** ở đầu trang In nhãn: chọn máy in trong danh sách máy in Windows, trạng thái Windows báo (Sẵn

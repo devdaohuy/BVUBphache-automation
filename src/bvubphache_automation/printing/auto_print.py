@@ -23,6 +23,8 @@ trên web) còn hơn in hai lần. Cụ thể:
 - Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa có gì gửi xuống máy in (lỗi trước StartDoc của nhãn đầu tiên). Lỗi
   giữa chừng thì đơn thành "chưa rõ", DS kiểm tra rồi mới xét lại.
 - Một lượt in một lúc (khóa trong app), một app một máy (instance_lock).
+- Chỉ in đơn đã có trong file Đã pha (only_da_pha, anh chốt 23/12): nhãn có số lô, hạn dùng. Đơn mới có trong Yêu cầu
+  pha thì chờ, không ghi gì vào sổ in nhãn.
 - Giữ đơn trên worker ngay trước khi in (require_claim, mặc định bật): chỉ in khi worker trả 200, allowed true, đúng
   holdId app gửi. Worker chưa có bước giữ đơn (404), từ chối, lỗi, trả lời lạ: không in. Báo đã in thì worker tự nhả;
   lỗi trước khi gửi xuống máy in thì app nhả; lỗi giữa chừng thì để hết hạn (worker ghi "chưa rõ", web hỏi DS).
@@ -142,6 +144,7 @@ class RoundResult:
     web_printed: int = 0
     blocked: int = 0
     manual: int = 0
+    waiting_da_pha: int = 0
     web_other: int = 0
     unsure: int = 0
     waiting_web: int = 0
@@ -281,7 +284,11 @@ class AutoPrinter:
                     res.skipped_khoa += 1
                     continue
                 stt, dv = inputs.get(ma_don, ("", None))
-                plan = plan_label(self.store.label_lines(ma_don), stt, dv, now, catalog)
+                lines = self.store.label_lines(ma_don)
+                if self.cfg.only_da_pha and not any(ln.format == "DA_PHA" for ln in lines):
+                    res.waiting_da_pha += 1
+                    continue
+                plan = plan_label(lines, stt, dv, now, catalog)
                 if plan.blocked:
                     self._block(ma_don, o, plan, client, res, now)
                     continue
@@ -357,6 +364,9 @@ class AutoPrinter:
                 res.waiting_web += 1
                 break
             if not self._judge(ma_don, fresh.get(ma_don) if isinstance(fresh, dict) else None, res, now):
+                continue
+            if self.cfg.only_da_pha and plan.source != "DA_PHA":
+                res.waiting_da_pha += 1  # chốt chặn thứ hai: nhãn phải dựng từ file Đã pha
                 continue
             token = ""
             if self.cfg.require_claim:

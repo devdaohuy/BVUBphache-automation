@@ -27,6 +27,7 @@ def label_status(
     khoa_on: bool,
     printing_on: bool,
     printer_ready: bool = True,
+    waiting_da_pha: bool = False,
 ) -> tuple[str, str]:
     """Trạng thái một đơn: (chữ, tông màu). Bản 0.9: không chờ nhập STT / dịch vụ."""
     if job is not None and job["state"] in STATE_TEXT:
@@ -37,6 +38,8 @@ def label_status(
         return text, tone
     if not khoa_on:
         return "Khoa không bật in tự động", "off"
+    if waiting_da_pha:
+        return "Chờ file Đã pha (để có số lô, hạn dùng)", "off"
     if not printing_on:
         return "Sẵn sàng (in tự động đang tạm dừng)", "off"
     if not printer_ready:

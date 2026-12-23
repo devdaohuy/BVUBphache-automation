@@ -59,7 +59,8 @@ class LabelsPage(_StorePage):
     nav_key = "labels"
     icon_name = "print"
     title = "In nhãn"
-    subtitle = ("Đơn hôm nay. App tra web rồi tự in nhãn cho đơn chưa in, đơn web đã in thì bỏ qua. "
+    subtitle = ("Đơn hôm nay. Đơn đã có trong file Đã pha: app tra web, giữ đơn rồi tự in nhãn, "
+                "đơn web đã in thì bỏ qua. "
                 "STT pha chế và dịch vụ không bắt buộc: nhập trước khi in thì có trên nhãn, chưa nhập thì để trống.")
 
     def __init__(self, master: tk.Misc, app: "MainWindow"):
@@ -395,7 +396,9 @@ class LabelsPage(_StorePage):
             elif not plan.ok and job is None and khoa_on:
                 text, tone = "Cần in tay trên web", "warn"
             else:
-                text, tone = label_status(job, stt, dv, khoa_on, printing_on, printer_ready)
+                only_da_pha = bool(self.printer is not None and self.printer.cfg.only_da_pha)
+                waiting = only_da_pha and not any(ln.format == "DA_PHA" for ln in lines)
+                text, tone = label_status(job, stt, dv, khoa_on, printing_on, printer_ready, waiting)
             if job is not None and job["printed_at"]:
                 text += f" {time_text(job['printed_at'])}"
             thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
