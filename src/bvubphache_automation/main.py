@@ -94,8 +94,12 @@ def _start_auto_print(cfg, paths: AppPaths, settings, store):
                 return None
             return WorkerClient(wi.base_url, key, timeout=wi.request_timeout_seconds)
 
+        from .printing.catalog import FILE_NAME, CatalogFile, CatalogSync
+
         printer = AutoPrinter(store, settings, cfg.label_printer, client_factory,
-                              worker_host=urlparse(wi.base_url).netloc)
+                              worker_host=urlparse(wi.base_url).netloc,
+                              catalog=CatalogFile(paths.data_dir / FILE_NAME),
+                              catalog_sync=CatalogSync(paths.data_dir / FILE_NAME))
         loop = AutoPrintLoop(printer, cfg.label_printer.poll_seconds)
         loop.start()
         log.info(
@@ -120,6 +124,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--calibration", action="store_true", help="với --print-test-label: in nhãn đo khổ (khung + thước) thay nhãn mẫu"
     )
     parser.add_argument("--printer", default="", help="tên máy in dùng cho --print-test-label (thay cấu hình)")
+    parser.add_argument(
+        "--check-worker", metavar="MA_DON", default="",
+        help="kiểm tra worker (danh mục, tra đơn, giữ rồi nhả đơn MA_DON), không in gì, rồi thoát",
+    )
     parser.add_argument(
         "--ui-smoke-test", action="store_true", help="mở màn hình vài giây rồi tự tắt (kiểm tra bản đóng gói)"
     )
@@ -152,6 +160,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.print_test_label and code == 0:
             code = print_test_label_cmd(cfg.label_printer, args.printer, args.calibration)
         return code
+
+    if args.check_worker:
+        import re
+        import socket
+
+        from .worker.check import check_worker_cmd
+
+        agent = re.sub(r"[^A-Za-z0-9_.-]", "-", cfg.label_printer.agent_name or socket.gethostname())[:64]
+        return check_worker_cmd(cfg, paths.base_dir, args.check_worker.strip(), agent or "may-treo")
 
     lock = InstanceLock(paths.data_dir / "app.lock")
     try:

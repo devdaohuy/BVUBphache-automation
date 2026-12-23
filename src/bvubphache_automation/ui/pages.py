@@ -236,7 +236,7 @@ class OverviewPage(Page):
         if app.settings is not None:
             items = app.settings.khoa_list()
             on = sum(1 for k in items if k.auto_print)
-            note = "máy in bật" if app.printer_enabled else "máy in tắt"
+            note = "in tự động bật" if app.printer_enabled else "in tự động tạm dừng"
             self.t_print.set(f"{on}/{len(items)} khoa", note)
         if paused != self._paused_shown:
             self._paused_shown = paused

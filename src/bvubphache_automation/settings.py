@@ -7,6 +7,9 @@ Cài đặt đầu tiên: in nhãn tự động theo khoa.
   - Khoa được đánh dấu: app tự in nhãn khi có đơn mới của khoa đó (khi phần in tự động chạy).
   - Khoa không đánh dấu: DS tự in trên app web như hiện nay.
 Danh sách khoa app tự học từ cột "Khoa" của file eHospital mỗi lần đọc file, và có thể thêm tay.
+
+Phần "Máy in nhãn" (bản 0.9): máy in DS chọn trong app và công tắc bật / tạm dừng in tự động. Chưa chọn thì app
+dùng printer_name và enabled trong [label_printer] của config.toml.
 """
 
 from __future__ import annotations
@@ -88,6 +91,8 @@ class SettingsStore:
         self._lock = threading.RLock()
         self._khoa: dict[str, KhoaSetting] = {}
         self._auto_print_new_khoa = False
+        self._printer_name = ""  # trống = dùng [label_printer] printer_name
+        self._auto_print_on: bool | None = None  # None = dùng [label_printer] enabled
         self._revision = 0
         self._load()
 
@@ -102,6 +107,18 @@ class SettingsStore:
     def auto_print_new_khoa(self) -> bool:
         with self._lock:
             return self._auto_print_new_khoa
+
+    @property
+    def printer_name(self) -> str:
+        """Máy in nhãn DS chọn trong app ("" = theo config.toml)."""
+        with self._lock:
+            return self._printer_name
+
+    @property
+    def auto_print_on(self) -> bool | None:
+        """Công tắc in tự động trong app (None = theo config.toml)."""
+        with self._lock:
+            return self._auto_print_on
 
     def khoa_list(self) -> list[KhoaSetting]:
         """Danh sách khoa, sắp theo tên."""
@@ -151,6 +168,23 @@ class SettingsStore:
             self._auto_print_new_khoa = enabled
             self._save_locked()
         log.info("Cài đặt: khoa mới %s in tự động", "mặc định" if enabled else "mặc định không")
+
+    def set_printer_name(self, name: str) -> None:
+        clean = " ".join(str(name or "").split())[:200]
+        with self._lock:
+            if self._printer_name == clean:
+                return
+            self._printer_name = clean
+            self._save_locked()
+        log.info("Cài đặt: chọn máy in nhãn %s", clean or "(theo config.toml)")
+
+    def set_auto_print_on(self, enabled: bool | None) -> None:
+        with self._lock:
+            if self._auto_print_on == enabled:
+                return
+            self._auto_print_on = enabled
+            self._save_locked()
+        log.info("Cài đặt: in nhãn tự động %s", {True: "BẬT", False: "TẠM DỪNG", None: "theo config.toml"}[enabled])
 
     def add_khoa(self, name: str) -> KhoaSetting:
         """Thêm tay một khoa. Đã có thì trả về khoa đó."""
@@ -239,6 +273,11 @@ class SettingsStore:
             return
         if not isinstance(data, dict):
             return
+        lp = data.get("label_printer") if isinstance(data.get("label_printer"), dict) else {}
+        if isinstance(lp.get("printer_name"), str):
+            self._printer_name = " ".join(lp["printer_name"].split())[:200]
+        if isinstance(lp.get("auto_print_on"), bool):
+            self._auto_print_on = lp["auto_print_on"]
         printing = data.get("auto_print") if isinstance(data.get("auto_print"), dict) else {}
         self._auto_print_new_khoa = printing.get("new_khoa_default") is True
         for raw in printing.get("khoa", []) if isinstance(printing.get("khoa"), list) else []:
@@ -255,6 +294,7 @@ class SettingsStore:
                 "new_khoa_default": self._auto_print_new_khoa,
                 "khoa": [k.to_json() for k in sorted(self._khoa.values(), key=lambda k: k.key)],
             },
+            "label_printer": {"printer_name": self._printer_name, "auto_print_on": self._auto_print_on},
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)

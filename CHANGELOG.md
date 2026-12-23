@@ -4,6 +4,49 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.9.0 (đang thử, nhánh feature/in-luon-may-in)
+- **Không bao giờ in dư nhãn** (anh Huy 23/12: in dư thì pha hai lần, mất thuốc). Rà lại toàn bộ đường in:
+  - App chỉ in khi app web vừa trả lời rõ ràng: đơn có trên web, trạng thái **Đợi**, số lần in nhãn = 0, chưa có giờ
+    in. Trả lời thiếu số lần in, thiếu trạng thái, giá trị lạ, mất mạng, hết thời gian, lỗi: không in.
+  - Web ở trạng thái khác "Đợi" (Chuẩn bị, Đang pha, Hủy...): không in, ghi "Web không ở trạng thái Đợi".
+  - Tra web hai lần: một lần cho cả lượt, rồi tra lại riêng từng đơn ngay trước khi in đơn đó. Ngay trước khi in
+    cũng xét lại khoa có bật in tự động không và DS có bấm Tạm dừng không.
+  - Máy in lỗi: chỉ tự thử lại khi chắc chắn chưa gửi gì xuống máy in (lỗi trước khi mở lệnh in của nhãn đầu tiên).
+    Lỗi giữa chừng (hoặc đơn nhiều nhãn lỗi ở nhãn thứ hai trở đi): đơn thành "Chưa rõ đã in chưa", báo Telegram,
+    không tự in lại.
+  - Nút "In lại / Xét lại" đổi thành **Xét lại** và không dùng được cho đơn app đã in (cần thêm nhãn thì in trên web).
+    Với đơn "Chưa rõ", app hỏi DS đã xem máy in và chắc chắn chưa có nhãn chưa.
+  - 29 test mới cho từng trường hợp: trả lời lạ của web, web đã in, web đổi trạng thái, mất mạng ở lượt tra đầu hay
+    lượt tra lại, khoa tắt (kể cả tắt giữa lượt), khoa lạ, tạm dừng giữa lượt, app tắt mở lại, chạy lại theo lịch,
+    gửi lại cùng file, in xong nhưng báo web lỗi, lỗi máy in giữa chừng, đơn nhiều nhãn in dở, hai lượt chạy chồng.
+  - **Giữ đơn trên worker** ngay trước khi in (`require_claim = true`, mặc định): `POST /label-holds` với holdId
+    app tự tạo; app chỉ in khi worker trả 200, `allowed: true` và đúng holdId. Báo in cùng tên máy thì worker tự nhả;
+    app nhả (`/label-holds/release`) khi chắc chắn chưa in gì. Worker chưa có bước giữ
+    đơn (404), lỗi, trả lời lạ: không in. Yêu cầu phía worker: `docs/automation-labels/worker-claim.md` (đang làm trên
+    worker bản thử). Nút in trên web cũng phải tôn trọng việc giữ đơn thì mới đóng hẳn rủi ro in hai nhãn.
+- **Số ml cần rút** trên nhãn = hàm lượng (mg) / nồng độ (mg/ml) của danh mục pha thuốc (anh Huy 23/12). Khớp thuốc
+  theo mã dược giống web (DMThuoc.MaThuoc -> DmphathuocId -> dmphathuoc), hàm lượng một lọ lấy ở danh mục (đơn vị g
+  đổi ra mg), làm tròn một chữ số như web. Thuốc không có trong danh mục, danh mục không có nồng độ, hoặc các lọ trong
+  một nhãn khác nồng độ: để trống ô ml, không đoán. Hàm lượng ở danh mục khác tên thuốc: không in tự động (in tay).
+  Danh mục lấy qua worker (`GET /integrations/automation/drug-catalog`, anh chốt 23/12: đồng bộ trực tiếp với web), tải lại
+  mỗi 10 phút, lưu bản gần nhất ở `data/danh-muc-pha-thuoc.json`. Bản lưu quá 24 giờ thì không dùng (ô ml để trống).
+  Khung Máy in nhãn ghi danh mục lấy từ web lúc nào.
+- Sửa lỗi bản 0.8: eHospital ghi hàm lượng Docetaxel EBEWE là "10mg/ml" (nồng độ), app hiểu nhầm là 10 mg một lọ.
+  Giờ cột hàm lượng dạng "mg/ml" được bỏ qua và đọc ở tên thuốc (80mg/8ml -> 80 mg). Bản 0.8 chưa in thật lần nào.
+- Lệnh kiểm tra worker không in gì: `BVUBphache-automation.exe --check-worker TEST-DON-20` đọc danh mục, tra đơn, xin
+  giữ rồi nhả ngay đơn đó bằng khóa thật của app (dùng với đơn [TEST] trên bản thử).
+- **Chỉ in đơn đã có trong file Đã pha** (1902), để nhãn có số lô và hạn dùng (anh Huy 23/12, `only_da_pha = true`).
+  Đơn mới có trong Yêu cầu pha thì ghi "Chờ file Đã pha", không tra web, không giữ đơn. App vẫn chỉ in khi web còn "Đợi".
+- In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên
+  nhãn và không gửi lên web. Khóa `require_stt`, `require_dich_vu` cũ trong config.toml không còn dùng.
+- Khung **Máy in nhãn** ở đầu trang In nhãn: chọn máy in trong danh sách máy in Windows, trạng thái Windows báo (Sẵn
+  sàng, Mất kết nối, Hết giấy, Kẹt giấy, Nắp mở, Tạm dừng trong Windows, hàng đợi kẹt...), số lệnh trong hàng đợi,
+  nút **Bật in tự động / Tạm dừng in tự động**, **In thử**, **Hàng đợi in**, **Làm mới**. Lựa chọn lưu trong
+  `data/settings.json` và được ưu tiên hơn `printer_name`, `enabled` trong config.toml.
+- Máy in mất kết nối, hết giấy, kẹt giấy hoặc hàng đợi có từ 3 lệnh chưa xong: app chưa in (lệnh in vẫn vào hàng đợi
+  Windows mà nhãn không ra, app sẽ tưởng đã in), ghi một dòng nhật ký, máy in sẵn sàng lại thì in tiếp. Windows không
+  phải lúc nào cũng biết máy USB bị rút cáp hay hết giấy, tùy driver.
+
 ### Bản 0.8.0
 - In nhãn tự động theo đơn thật (giai đoạn 4), theo flow anh Huy chốt 18/12: in bằng mẫu nhãn của app, tra app web
   ngay trước khi in, đơn web đã in nhãn thì bỏ qua, đơn chưa in thì in rồi báo worker là đã in từ app auto

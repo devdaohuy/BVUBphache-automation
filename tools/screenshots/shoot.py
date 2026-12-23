@@ -19,6 +19,13 @@ from bvubphache_automation.ui import main_window as mw
 from bvubphache_automation.ui import labels_page as _lp
 from datetime import datetime as _dt
 _lp.today = lambda: _dt(2026, 12, 18, 9, 0)  # ngày của dữ liệu giả
+# Máy in giả cho khung "Máy in nhãn" (máy chụp ảnh không có máy in nhãn thật). FAKE_PRINTER đổi giữa các ảnh.
+from bvubphache_automation.printing import gdi as _gdi
+FAKE_PRINTER = {"status": 0, "attrs": 0, "jobs": 0}
+_gdi.printer_names = lambda: ["Microsoft Print to PDF", "SATO WS408 SZPL", "SATO WS408DT"]
+_gdi.printer_status = lambda name: (_gdi.describe_status(name, FAKE_PRINTER["status"], FAKE_PRINTER["attrs"],
+                                                         FAKE_PRINTER["jobs"], "USB001", "SATO WS408 SZPL")
+                                    if name else _gdi.PrinterStatus("", False, False, "Chưa chọn máy in", "off"))
 import tkinter as _tk
 _probe = _tk.Tk(); SW, SH = _probe.winfo_screenwidth(), _probe.winfo_screenheight(); _probe.destroy()
 W, H = min(1440, SW), min(860, SH - 60)

@@ -149,9 +149,14 @@ class LabelPrinterSection:
     # Bật in nhãn tự động (bản 0.8): false = app vẫn dựng nhãn để xem trước nhưng không in, không báo web.
     # In thử chạy được dù đang tắt.
     enabled: bool = False
-    # Chỉ in khi DS đã nhập STT pha chế / đã chọn dịch vụ hay BHYT cho đơn (anh Huy: hai ô này do khoa dược nhập).
-    require_stt: bool = True
-    require_dich_vu: bool = True
+    # Bản 0.9 (anh Huy 23/12): in luôn khi có đơn, không chờ nhập STT / dịch vụ (ô trống trên nhãn nếu chưa nhập).
+    # Khóa require_stt / require_dich_vu cũ trong config.toml không còn dùng, app bỏ qua.
+    # Bản 0.9: chỉ in khi worker giữ đơn thành công (docs/automation-labels/worker-claim.md). false chỉ để chạy thử
+    # khi worker chưa có bước giữ đơn; khi đó vẫn tra web hai lần trước khi in.
+    require_claim: bool = True
+    # Anh Huy 23/12: chỉ in đơn đã có trong file Đã pha (1902), để nhãn có số lô và hạn dùng. Đơn mới có trong Yêu cầu
+    # pha (1903) thì chờ.
+    only_da_pha: bool = True
     # Mỗi bao nhiêu giây xét đơn mới để in.
     poll_seconds: int = 10
     # Tên máy báo lên web cùng lần in (trống = tên máy tính).
@@ -369,8 +374,8 @@ def _parse_label_printer(raw: dict) -> LabelPrinterSection:
         offset_y_mm=_num_in_range(raw, "offset_y_mm", 0, -10, 10, where),
         font_name=font,
         copies=copies,
-        require_stt=_get(raw, "require_stt", d.require_stt, bool, where),
-        require_dich_vu=_get(raw, "require_dich_vu", d.require_dich_vu, bool, where),
+        require_claim=_get(raw, "require_claim", d.require_claim, bool, where),
+        only_da_pha=_get(raw, "only_da_pha", d.only_da_pha, bool, where),
         poll_seconds=int(_num_in_range(raw, "poll_seconds", d.poll_seconds, 3, 600, where)),
         agent_name=_get(raw, "agent_name", "", str, where).strip()[:40],
     )

@@ -1,11 +1,15 @@
-"""Trang "In nhãn" (bản 0.8): đơn hôm nay, ô nhập STT pha chế và dịch vụ/BHYT, xem trước nhãn, In lại.
+"""Trang "In nhãn": đơn hôm nay, xem trước nhãn, In lại, ô nhập STT pha chế và dịch vụ/BHYT (không bắt buộc).
 
-Vòng in chạy ở printing/auto_print.py. Trang này chỉ ghi STT/dịch vụ vào kho đơn và đánh thức vòng in.
+Bản 0.9: khung "Máy in nhãn" ở đầu trang cho DS thấy máy in nào đang dùng, Windows báo trạng thái gì, chọn máy in,
+in thử, mở hàng đợi, bật / tạm dừng in tự động. App in luôn khi có đơn, không chờ nhập STT / dịch vụ.
+
+Vòng in chạy ở printing/auto_print.py. Trang này ghi lựa chọn vào cài đặt / kho đơn và đánh thức vòng in.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
@@ -38,6 +42,14 @@ def drug_names(lines) -> str:
     return ", ".join(names)
 
 
+def catalog_note(n: int, read_at: str) -> str:
+    """Dòng cho DS biết danh mục pha thuốc (tính ml) lấy từ web lúc nào."""
+    when = ""
+    if len(read_at or "") >= 16 and read_at[4] == "-" and read_at[7] == "-":
+        when = f" lúc {read_at[11:16]} {read_at[8:10]}/{read_at[5:7]}"
+    return f"danh mục pha thuốc (tính ml) lấy từ web{when}, {n} thuốc có nồng độ"
+
+
 def today() -> datetime:
     """Ngày của trang (công cụ chụp ảnh thay hàm này để dùng ngày của dữ liệu giả)."""
     return datetime.now()
@@ -47,14 +59,17 @@ class LabelsPage(_StorePage):
     nav_key = "labels"
     icon_name = "print"
     title = "In nhãn"
-    subtitle = ("Đơn hôm nay. Nhập STT pha chế và chọn dịch vụ / BHYT, app tra web rồi in nhãn cho đơn chưa in. "
-                "Đơn web đã in thì app bỏ qua.")
+    subtitle = ("Đơn hôm nay. Đơn đã có trong file Đã pha: app tra web, giữ đơn rồi tự in nhãn, "
+                "đơn web đã in thì bỏ qua. "
+                "STT pha chế và dịch vụ không bắt buộc: nhập trước khi in thì có trên nhãn, chưa nhập thì để trống.")
 
     def __init__(self, master: tk.Misc, app: "MainWindow"):
         super().__init__(master, app)
         self.btn_scan.pack_forget()
-        self.printer_pill = Pill(self.head_right, app.fonts)
-        self.printer_pill.pack(side="right", padx=(12, 0))
+        self._printer_names: list[str] = []
+        self._names_loading = False
+        self._test_running = False
+        self._build_printer_card(app)
         self._selected = ""
         self._preview_img = None
         self._plans: dict[str, object] = {}
@@ -111,12 +126,226 @@ class LabelsPage(_StorePage):
         buttons.pack(anchor="w", pady=(12, 10))
         self.btn_save = ttk.Button(buttons, text="Lưu", style="Accent.TButton", command=self._save)
         self.btn_save.pack(side="left")
-        self.btn_reprint = ttk.Button(buttons, text="In lại / Xét lại", command=self._reprint)
+        self.btn_reprint = ttk.Button(buttons, text="Xét lại", command=self._reprint)
         self.btn_reprint.pack(side="left", padx=(8, 0))
         CardLabel(sb, text="Xem trước nhãn", kind="muted").pack(anchor="w")
         self.preview = tk.Label(sb, bg=theme.CARD, bd=1, relief="solid", text="(chưa chọn đơn)", width=40, height=18)
         self.preview.pack(anchor="w", pady=(4, 0))
         self._set_form_state(False)
+
+    # ------------------------------------------------------------ khung Máy in nhãn
+    def _build_printer_card(self, app: "MainWindow") -> None:
+        card = Card(self, padding=12)
+        card.pack(fill="x", pady=(0, 12))
+        b = card.body
+        row0 = ttk.Frame(b, style="Panel.TFrame")
+        row0.pack(fill="x")
+        CardLabel(row0, text="Máy in nhãn", kind="title").pack(side="left")
+        self.printer_var = tk.StringVar()
+        self.printer_combo = ttk.Combobox(row0, textvariable=self.printer_var, state="readonly", width=30)
+        self.printer_combo.pack(side="left", padx=(12, 0))
+        self.printer_combo.bind("<<ComboboxSelected>>", lambda _e: self._choose_printer())
+        self.printer_state_pill = Pill(row0, app.fonts)
+        self.printer_state_pill.pack(side="left", padx=(12, 0))
+        row1 = ttk.Frame(b, style="Panel.TFrame")
+        row1.pack(fill="x", pady=(10, 0))
+        self.btn_toggle_print = ttk.Button(row1, text="Bật in tự động", style="Accent.TButton", command=self._toggle_print)
+        self.btn_toggle_print.pack(side="left")
+        self.btn_test = ttk.Button(row1, text="In thử", command=self._print_test)
+        self.btn_test.pack(side="left", padx=(8, 0))
+        self.btn_queue = ttk.Button(row1, text="Hàng đợi in", command=self._open_queue)
+        self.btn_queue.pack(side="left", padx=(8, 0))
+        self.btn_printer_refresh = ttk.Button(row1, text="Làm mới", command=self._refresh_printer)
+        self.btn_printer_refresh.pack(side="left", padx=(8, 0))
+        self.auto_pill = Pill(row1, app.fonts)
+        self.auto_pill.pack(side="left", padx=(12, 0))
+        self.printer_note = CardLabel(b, text="", kind="muted", wraplength=900)
+        self.printer_note.pack(anchor="w", fill="x", pady=(8, 0))
+        self._load_printer_names()
+
+    def _current_printer(self) -> str:
+        cfg = self.printer.cfg if self.printer is not None else self._cfg()
+        return cfg.printer_name if cfg is not None else ""
+
+    def _load_printer_names(self) -> None:
+        """Đọc danh sách máy in Windows trong luồng riêng (máy in mạng có lúc chậm)."""
+        if self._names_loading:
+            return
+        self._names_loading = True
+
+        def work():
+            try:
+                from ..printing.gdi import printer_names
+
+                names = printer_names()
+            except Exception as exc:  # noqa: BLE001 - không phải Windows, thiếu pywin32
+                log.info("Không đọc được danh sách máy in: %s", exc)
+                names = []
+            try:
+                self.after(0, lambda: self._set_printer_names(names))
+            except (RuntimeError, tk.TclError):
+                pass
+
+        threading.Thread(target=work, name="ds-may-in", daemon=True).start()
+
+    def _set_printer_names(self, names: list[str]) -> None:
+        self._names_loading = False
+        current = self._current_printer()
+        if current and current not in names:
+            names = [current] + list(names)  # máy đang chọn mà Windows không có: vẫn hiện để DS thấy
+        self._printer_names = list(names)
+        self.printer_combo.configure(values=self._printer_names)
+        self._update_printer_card()
+
+    def _update_printer_card(self) -> None:
+        p = self.printer
+        name = self._current_printer()
+        if self.printer_var.get() != name:
+            self.printer_var.set(name)
+        if not name:
+            self.printer_state_pill.set("Chưa chọn máy in", "warn")
+        else:
+            state = p.printer_state if p is not None else None
+            if state is None:
+                self.printer_state_pill.set("Chưa đọc trạng thái", "off")
+            else:
+                self.printer_state_pill.set(state.text, state.tone)
+        on = bool(p is not None and p.printing_on)
+        if on:
+            self.btn_toggle_print.configure(text="Tạm dừng in tự động", style="TButton")
+            self.auto_pill.set("In tự động đang bật", "ok")
+        else:
+            self.btn_toggle_print.configure(text="Bật in tự động", style="Accent.TButton")
+            self.auto_pill.set("In tự động đang tạm dừng, chỉ xem trước", "off")
+        has = "normal" if name else "disabled"
+        self.btn_test.configure(state="disabled" if self._test_running or not name else "normal")
+        self.btn_queue.configure(state=has)
+        self.btn_toggle_print.configure(state="normal" if p is not None else "disabled")
+        self.printer_note.configure(text=self._printer_note(p, name))
+
+    def _printer_note(self, p, name: str) -> str:
+        parts = []
+        settings = self.app.settings
+        if settings is not None:
+            items = settings.khoa_list()
+            parts.append(f"{sum(1 for k in items if k.auto_print)}/{len(items)} khoa bật in tự động (đổi ở trang Cài đặt)")
+        if p is not None and p.catalog_file is not None:
+            cat = p.catalog()
+            if cat is not None:
+                parts.append(catalog_note(cat.with_concentration, cat.read_at))
+            else:
+                err = getattr(p.catalog_file, "error", "") or "chưa lấy được từ web"
+                parts.append(f"danh mục pha thuốc {err} nên ô ml trên nhãn để trống")
+        state = p.printer_state if p is not None else None
+        if state is not None and state.found:
+            if state.port:
+                parts.append(f"cổng {state.port}")
+            parts.append(f"{state.jobs} lệnh trong hàng đợi")
+        if p is not None and p.last_run is not None:
+            text = f"xét đơn lúc {p.last_run:%H:%M:%S}"
+            res = p.last_result
+            if res is not None and res.error:
+                text += f": {res.error}"
+            parts.append(text)
+        note = " · ".join(parts)
+        if name:
+            note += (". Trạng thái lấy từ Windows: có máy in USB Windows không biết khi rút cáp hay hết giấy, "
+                     "nên vẫn nhìn máy in khi in.")
+        return note[:1:].upper() + note[1:] if note else ""
+
+    def _choose_printer(self) -> None:
+        name = self.printer_var.get().strip()
+        settings = self.app.settings
+        if not name or settings is None or name == self._current_printer():
+            return
+        settings.set_printer_name(name)
+        self._wake()
+        self.app.toast.show("Đã chọn máy in nhãn", name, "ok")
+        self._update_printer_card()
+
+    def _toggle_print(self) -> None:
+        p, settings = self.printer, self.app.settings
+        if p is None or settings is None:
+            return
+        if p.printing_on:
+            settings.set_auto_print_on(False)
+            self.app.toast.show("Đã tạm dừng in tự động", "App vẫn dựng nhãn để xem trước, không in.", "off")
+        else:
+            name = self._current_printer()
+            if not name:
+                messagebox.showinfo(APP_NAME, "Chọn máy in nhãn trước, rồi bấm Bật in tự động.")
+                return
+            items = settings.khoa_list()
+            on = sum(1 for k in items if k.auto_print)
+            state = p.printer_state
+            warn = ""
+            if state is not None and not state.ready:
+                warn = f"\n\nWindows đang báo máy in: {state.text}. App sẽ chờ máy in sẵn sàng rồi mới in."
+            if not messagebox.askyesno(
+                APP_NAME, f"Bật in nhãn tự động ra máy {name}?\n\n"
+                f"App sẽ in nhãn thật cho đơn mới hôm nay của {on} khoa đang bật, sau khi tra web thấy đơn chưa in."
+                + warn,
+            ):
+                return
+            settings.set_auto_print_on(True)
+            self.app.toast.show("Đã bật in tự động", name, "ok")
+        self._wake()
+        self.mark_dirty()
+
+    def _print_test(self) -> None:
+        p = self.printer
+        name = self._current_printer()
+        if p is None or not name or self._test_running:
+            return
+        self._test_running = True
+        self.btn_test.configure(state="disabled")
+
+        def work():
+            try:
+                p.print_test()
+                result = ("Đã gửi nhãn in thử", name, "ok")
+            except Exception as exc:  # noqa: BLE001
+                log.warning("In thử lỗi: %s", exc)
+                result = ("Chưa in thử được", str(exc)[:160], "error")
+
+            def done():
+                self._test_running = False
+                self.app.toast.show(*result)
+                self._wake()
+                self._update_printer_card()
+
+            try:
+                self.after(0, done)
+            except (RuntimeError, tk.TclError):
+                pass
+
+        threading.Thread(target=work, name="in-thu", daemon=True).start()
+
+    def _open_queue(self) -> None:
+        name = self._current_printer()
+        if not name:
+            return
+        try:
+            from ..printing.gdi import open_queue
+
+            open_queue(name)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"Không mở được hàng đợi in của {name}:\n{exc}")
+
+    def _refresh_printer(self) -> None:
+        self._load_printer_names()
+        self._wake()
+
+    def _wake(self) -> None:
+        if self.app.print_loop is not None:
+            self.app.print_loop.wake()
+
+    def refresh(self) -> None:
+        super().refresh()
+        try:
+            self._update_printer_card()
+        except Exception:  # noqa: BLE001
+            log.exception("Lỗi vẽ khung máy in")
 
     # ------------------------------------------------------------ dữ liệu
     @property
@@ -140,10 +369,10 @@ class LabelsPage(_StorePage):
 
     def reload(self) -> None:
         store = self.store
-        cfg = self._cfg()
         printing_on = bool(self.printer and self.printer.printing_on)
-        self._set_pill(printing_on, cfg)
+        printer_ready = bool(self.printer is None or self.printer.printer_ready)
         day = today()
+        catalog = self.printer.catalog() if self.printer is not None else None
         orders = store.label_orders(day.strftime("%Y-%m-%d"))
         codes = [o["ma_don"] for o in orders]
         jobs = store.label_jobs(codes)
@@ -158,7 +387,7 @@ class LabelsPage(_StorePage):
             ma_don = o["ma_don"]
             stt, dv = inputs.get(ma_don, ("", None))
             lines = store.label_lines(ma_don)
-            plan = plan_label(lines, stt, dv, day)
+            plan = plan_label(lines, stt, dv, day, catalog)
             self._plans[ma_don] = plan
             job = jobs.get(ma_don)
             khoa_on = bool(settings and settings.should_auto_print(o["khoa"] or ""))
@@ -167,8 +396,9 @@ class LabelsPage(_StorePage):
             elif not plan.ok and job is None and khoa_on:
                 text, tone = "Cần in tay trên web", "warn"
             else:
-                text, tone = label_status(job, stt, dv, khoa_on, cfg.require_stt if cfg else True,
-                                          cfg.require_dich_vu if cfg else True, printing_on)
+                only_da_pha = bool(self.printer is not None and self.printer.cfg.only_da_pha)
+                waiting = only_da_pha and not any(ln.format == "DA_PHA" for ln in lines)
+                text, tone = label_status(job, stt, dv, khoa_on, printing_on, printer_ready, waiting)
             if job is not None and job["printed_at"]:
                 text += f" {time_text(job['printed_at'])}"
             thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
@@ -184,15 +414,6 @@ class LabelsPage(_StorePage):
             if keep:
                 self._selected = ""
                 self._show_selected()
-
-    def _set_pill(self, printing_on: bool, cfg) -> None:
-        if printing_on:
-            text, tone = f"Đang bật in: {cfg.printer_name}", "ok"
-        elif cfg is not None and not cfg.printer_name:
-            text, tone = "Chưa cấu hình máy in", "off"
-        else:
-            text, tone = "Máy in nhãn đang tắt, chỉ xem trước", "off"
-        self.printer_pill.set(text, tone)
 
     # ------------------------------------------------------------ chọn đơn
     def _on_select(self) -> None:
@@ -280,13 +501,21 @@ class LabelsPage(_StorePage):
             return
         row = self._rows.get(code) or {}
         job = row.get("job")
-        if job is not None and job["state"] in ("printed", "unsure"):
+        if job is not None and job["state"] == "printed":
+            messagebox.showinfo(APP_NAME, f"Đơn {code} app đã in nhãn rồi.\n\n"
+                                "Để không in dư nhãn, app không in lại đơn này. Cần thêm nhãn thì in trên web.")
+            return
+        if job is not None and job["state"] in ("unsure", "failed"):
             if not messagebox.askyesno(
-                APP_NAME, f"Đơn {code} có thể đã in rồi. Xét lại đơn này?\n\n"
-                "App vẫn tra web trước: web đã ghi đã in thì app không in nữa.",
+                APP_NAME, f"Đơn {code}: chưa rõ nhãn đã ra chưa.\n\n"
+                "Anh/chị đã xem máy in và chắc chắn CHƯA có nhãn của đơn này?\n"
+                "Bấm Có thì app xét lại: vẫn tra web trước, web đã ghi đã in thì app không in.",
             ):
                 return
-        self.printer.reprint(code)
-        if self.app.print_loop is not None:
-            self.app.print_loop.wake()
+        try:
+            self.printer.reprint(code)
+        except ValueError as exc:
+            messagebox.showinfo(APP_NAME, str(exc))
+            return
+        self._wake()
         self.mark_dirty()

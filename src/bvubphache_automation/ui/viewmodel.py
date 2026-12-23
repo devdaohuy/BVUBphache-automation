@@ -139,5 +139,5 @@ def auto_print_summary(items: Sequence[KhoaSetting], printer_enabled: bool) -> s
     else:
         base = f"{on}/{len(items)} khoa in tự động, {len(items) - on} khoa để DS in trên app web."
     if not printer_enabled:
-        base += " In tự động đang tắt trong cấu hình nên app chưa in nhãn nào."
+        base += " In tự động đang tạm dừng nên app chưa in nhãn nào (bật trong trang In nhãn)."
     return base
