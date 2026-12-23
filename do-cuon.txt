@@ -1,0 +1,12 @@
+Bảng: 325 đơn, 901 dòng thuốc
+Cuộn xuống 1 dòng: trung bình 11.8 ms, chậm nhất 12.9 ms (vẽ nhãn trạng thái 0.3 ms)
+Cuộn xuống 3 dòng: trung bình 11.9 ms, chậm nhất 17.9 ms (vẽ nhãn trạng thái 0.3 ms)
+Cuộn lên 3 dòng: trung bình 11.8 ms, chậm nhất 19.6 ms (vẽ nhãn trạng thái 0.3 ms)
+Cuộn 3 dòng, tắt nhãn trạng thái: trung bình 11.0 ms
+Cuộn 3 dòng, tắt nhãn, cửa sổ 1100x600: trung bình 7.4 ms
+Kéo thanh cuộn tới giữa: 12.5 ms
+Vẽ lại cả bảng: trung bình 65 ms, chậm nhất 73 ms
+Cuộn 3 dòng, tắt nhãn, tiêu đề cột phẳng: trung bình 11.0 ms
+Cuộn 3 dòng, tắt nhãn, thêm mũi tên mở rộng phẳng: trung bình 9.9 ms
+Cuộn 3 dòng, tắt nhãn, thêm ẩn thanh cuộn: trung bình 7.6 ms
+Cuộn 3 dòng, tắt nhãn, giao diện mặc định vista: trung bình 12.3 ms
