@@ -220,6 +220,13 @@ class LabelsPage(_StorePage):
         if settings is not None:
             items = settings.khoa_list()
             parts.append(f"{sum(1 for k in items if k.auto_print)}/{len(items)} khoa bật in tự động (đổi ở trang Cài đặt)")
+        if p is not None and p.catalog_file is not None:
+            cat = p.catalog()
+            if cat is not None:
+                when = f", {cat.read_at[:10]}" if cat.read_at else ""
+                parts.append(f"danh mục pha thuốc {cat.with_concentration} thuốc có nồng độ{when}")
+            else:
+                parts.append("chưa có danh mục pha thuốc nên ô ml trên nhãn để trống")
         state = p.printer_state if p is not None else None
         if state is not None and state.found:
             if state.port:
@@ -356,6 +363,7 @@ class LabelsPage(_StorePage):
         printing_on = bool(self.printer and self.printer.printing_on)
         printer_ready = bool(self.printer is None or self.printer.printer_ready)
         day = today()
+        catalog = self.printer.catalog() if self.printer is not None else None
         orders = store.label_orders(day.strftime("%Y-%m-%d"))
         codes = [o["ma_don"] for o in orders]
         jobs = store.label_jobs(codes)
@@ -370,7 +378,7 @@ class LabelsPage(_StorePage):
             ma_don = o["ma_don"]
             stt, dv = inputs.get(ma_don, ("", None))
             lines = store.label_lines(ma_don)
-            plan = plan_label(lines, stt, dv, day)
+            plan = plan_label(lines, stt, dv, day, catalog)
             self._plans[ma_don] = plan
             job = jobs.get(ma_don)
             khoa_on = bool(settings and settings.should_auto_print(o["khoa"] or ""))

@@ -21,6 +21,13 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
     gửi lại cùng file, in xong nhưng báo web lỗi, lỗi máy in giữa chừng, đơn nhiều nhãn in dở, hai lượt chạy chồng.
   - Rủi ro còn lại: worker chưa có bước "giữ đơn" nguyên tử, nên nếu DS bấm in trên web đúng trong vài giây giữa
     lượt tra lại và lúc app in, vẫn có thể ra hai nhãn. Muốn đóng hẳn cần thêm phần giữ đơn ở worker và nút in trên web.
+- **Số ml cần rút** trên nhãn = hàm lượng (mg) / nồng độ (mg/ml) của danh mục pha thuốc (anh Huy 23/12). Khớp thuốc
+  theo mã dược giống web (DMThuoc.MaThuoc -> DmphathuocId -> dmphathuoc), hàm lượng một lọ lấy ở danh mục (đơn vị g
+  đổi ra mg), làm tròn một chữ số như web. Thuốc không có trong danh mục, danh mục không có nồng độ, hoặc các lọ trong
+  một nhãn khác nồng độ: để trống ô ml, không đoán. Hàm lượng ở danh mục khác tên thuốc: không in tự động (in tay).
+  Danh mục đọc từ `data/danh-muc-pha-thuoc.json` cạnh file .exe (không nằm trong mã nguồn), đọc lại khi file đổi.
+- Sửa lỗi bản 0.8: eHospital ghi hàm lượng Docetaxel EBEWE là "10mg/ml" (nồng độ), app hiểu nhầm là 10 mg một lọ.
+  Giờ cột hàm lượng dạng "mg/ml" được bỏ qua và đọc ở tên thuốc (80mg/8ml -> 80 mg). Bản 0.8 chưa in thật lần nào.
 - In luôn khi có đơn, **không chờ nhập STT pha chế và dịch vụ** (anh Huy 23/12). Chưa nhập thì hai ô đó để trống trên
   nhãn và không gửi lên web. Khóa `require_stt`, `require_dich_vu` cũ trong config.toml không còn dùng.
 - Khung **Máy in nhãn** ở đầu trang In nhãn: chọn máy in trong danh sách máy in Windows, trạng thái Windows báo (Sẵn

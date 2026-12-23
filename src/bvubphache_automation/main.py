@@ -94,8 +94,11 @@ def _start_auto_print(cfg, paths: AppPaths, settings, store):
                 return None
             return WorkerClient(wi.base_url, key, timeout=wi.request_timeout_seconds)
 
+        from .printing.catalog import FILE_NAME, CatalogFile
+
         printer = AutoPrinter(store, settings, cfg.label_printer, client_factory,
-                              worker_host=urlparse(wi.base_url).netloc)
+                              worker_host=urlparse(wi.base_url).netloc,
+                              catalog=CatalogFile(paths.data_dir / FILE_NAME))
         loop = AutoPrintLoop(printer, cfg.label_printer.poll_seconds)
         loop.start()
         log.info(

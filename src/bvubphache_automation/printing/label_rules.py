@@ -2,6 +2,8 @@
 
 Flow anh Huy chốt ngày 18/12/2026: in bằng mẫu nhãn của app (printing/order_label.py). Mỗi đơn một nhãn:
 - Thuốc sử dụng = biệt dược của các dòng thuốc (không phải dung môi), liều = tổng hàm lượng các lọ.
+  Bản 0.9 (anh chốt 23/12): số ml cần rút = hàm lượng / nồng độ, nồng độ lấy ở danh mục pha thuốc (printing/catalog.py),
+  khớp thuốc theo mã dược như web, làm tròn một chữ số như web. Không có trong danh mục / không có nồng độ: để trống ml.
 - Thành phần pha chế = từng dòng thuốc và dung môi, kèm lô và hạn dùng nếu file Đã pha có.
 - STT pha chế và dịch vụ/BHYT do khoa dược nhập trong app (không có trong file eHospital).
 
@@ -20,6 +22,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .catalog import DrugCatalog, round1
 from .order_label import Component, OrderLabel
 
 VEHICLE_UNITS = {"chai", "tui", "túi", "bịch", "bich"}
@@ -125,11 +128,19 @@ def _num(text: str) -> float:
     return float(text.replace(",", "."))
 
 
+_PER_ML = re.compile(r"^\s*/\s*ml\b", re.IGNORECASE)
+
+
 def strength_mg_ml(line: LabelLine) -> tuple[float, float | None] | None:
-    """Hàm lượng một đơn vị (lọ): (mg, ml hoặc None). Đọc ở cột hàm lượng, không có thì ở tên thuốc."""
+    """Hàm lượng một đơn vị (lọ): (mg, ml hoặc None). Đọc ở cột hàm lượng, không có thì ở tên thuốc.
+
+    "10mg/ml" là nồng độ, không phải hàm lượng một lọ (eHospital ghi vậy cho Docetaxel EBEWE): bỏ qua cột đó, đọc
+    ở tên thuốc ("Docetaxel EBEWE 80mg/8ml" -> 80 mg)."""
     for text in (line.ham_luong, line.ten_thuoc):
         m = _MG.search(text or "")
         if not m:
+            continue
+        if _PER_ML.match((text or "")[m.end():]):
             continue
         mg = _num(m.group(1))
         unit = m.group(2).lower()
@@ -163,7 +174,7 @@ def birth_year(text: str) -> str:
 
 
 def plan_label(
-    lines: list[LabelLine], stt: str, dich_vu: bool | None, today: datetime
+    lines: list[LabelLine], stt: str, dich_vu: bool | None, today: datetime, catalog: DrugCatalog | None = None
 ) -> LabelPlan:
     """Dựng nhãn cho một đơn. Có dòng của file Đã pha (có lô, hạn dùng) thì dùng, không thì dùng file Yêu cầu pha."""
     da_pha = [ln for ln in lines if ln.format == "DA_PHA"]
@@ -198,7 +209,12 @@ def plan_label(
     loai = "" if dich_vu is None else ("DỊCH VỤ" if dich_vu else "BHYT")
     labels = []
     for group in groups.values():
-        lieu = _dose_text(group)
+        try:
+            lieu = _dose_text(group, catalog)
+        except DoseConflict as exc:
+            plan.reason = "Hàm lượng ở danh mục pha thuốc khác tên thuốc, cần in tay trên web"
+            plan.detail = str(exc)
+            return plan
         if lieu is None:
             plan.reason = "Không đọc được hàm lượng thuốc"
             plan.detail = ", ".join(ln.ten_thuoc for ln in group)
@@ -223,18 +239,50 @@ def plan_label(
     return plan
 
 
-def _dose_text(group: list[LabelLine]) -> str | None:
-    """Liều = tổng hàm lượng các lọ: "200 mg - 33,4 ml". Không đọc được hàm lượng thì None."""
+class DoseConflict(ValueError):
+    """Hàm lượng một lọ ở danh mục pha thuốc khác hàm lượng đọc trên tên thuốc: có thể khớp nhầm, không in."""
+
+
+def dose_mg_ml(group: list[LabelLine], catalog: DrugCatalog | None = None) -> tuple[float, float | None] | None:
+    """(tổng hàm lượng mg, số ml cần rút hoặc None), chưa làm tròn. Không đọc được hàm lượng thì None.
+
+    Hàm lượng một lọ: lấy ở danh mục pha thuốc nếu có (như web), không thì đọc ở cột hàm lượng / tên thuốc.
+    Số ml = tổng mg / nồng độ của danh mục. Mọi dòng của nhóm phải có trong danh mục và cùng một nồng độ, không thì
+    để trống (không đoán)."""
     total_mg = 0.0
-    total_ml: float | None = 0.0
+    concentrations: set[float] = set()
+    all_known = catalog is not None
     for ln in group:
-        st = strength_mg_ml(ln)
-        if st is None or ln.so_luong is None:
+        if ln.so_luong is None:
             return None
-        mg, ml = st
+        entry = catalog.get(ln.ma_thuoc) if catalog is not None else None
+        st = strength_mg_ml(ln)
+        mg = entry.ham_luong_mg if entry is not None and entry.ham_luong_mg else None
+        if mg is not None and st is not None and abs(st[0] - mg) > 1e-6:
+            raise DoseConflict(f"{ln.ten_thuoc}: danh mục {fmt_num(mg)} mg, tên thuốc {fmt_num(st[0])} mg")
+        if mg is None:
+            if st is None:
+                return None
+            mg = st[0]
         total_mg += mg * ln.so_luong
-        total_ml = None if (ml is None or total_ml is None) else total_ml + ml * ln.so_luong
-    return f"{fmt_num(total_mg)} mg" + (f" - {fmt_num(total_ml)} ml" if total_ml else "")
+        if entry is None or not entry.nong_do:
+            all_known = False
+        else:
+            concentrations.add(entry.nong_do)
+    ml = total_mg / next(iter(concentrations)) if all_known and len(concentrations) == 1 else None
+    return total_mg, ml
+
+
+def _dose_text(group: list[LabelLine], catalog: DrugCatalog | None = None) -> str | None:
+    """Liều trên nhãn: "200 mg - 33,3 ml" (ml = hàm lượng / nồng độ). Không biết nồng độ: chỉ "200 mg"."""
+    dose = dose_mg_ml(group, catalog)
+    if dose is None:
+        return None
+    mg, ml = dose
+    text = f"{fmt_num(round1(mg))} mg"
+    if ml is not None and ml > 0:
+        text += f" - {fmt_num(round1(ml))} ml"
+    return text
 
 
 def _component(ln: LabelLine) -> Component:

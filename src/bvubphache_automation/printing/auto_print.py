@@ -166,6 +166,7 @@ class AutoPrinter:
         now: Callable[[], datetime] = datetime.now,
         worker_host: str = "",
         probe: Callable[[str], Any] | None = None,
+        catalog: Any = None,
     ):
         self.store = store
         self.settings = settings
@@ -175,6 +176,7 @@ class AutoPrinter:
         # Hỏi Windows trạng thái máy in. Tự in bằng máy in thật (không truyền sink) thì mặc định hỏi Windows.
         self.probe = probe if probe is not None else (default_probe if sink is None else None)
         self.printer_state: Any = None  # gdi.PrinterStatus của lượt gần nhất
+        self.catalog_file = catalog  # catalog.CatalogFile (danh mục pha thuốc để tính ml), có thể None
         self._last_problem = ""
         self._now = now
         self.worker_host = worker_host
@@ -196,6 +198,16 @@ class AutoPrinter:
         if isinstance(on, bool):
             changes["enabled"] = on
         return replace(cfg, **changes) if changes else cfg
+
+    def catalog(self) -> Any:
+        """Danh mục pha thuốc hiện có (DrugCatalog) hoặc None: ô ml để trống."""
+        if self.catalog_file is None:
+            return None
+        try:
+            return self.catalog_file.get()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Không đọc được danh mục pha thuốc: %s", exc)
+            return None
 
     @property
     def printing_on(self) -> bool:
@@ -244,6 +256,7 @@ class AutoPrinter:
             jobs = self.store.label_jobs(codes)
             inputs = self.store.label_inputs(codes)
             to_check: list[tuple[str, LabelPlan, dict]] = []
+            catalog = self.catalog()
             for o in orders:
                 ma_don = o["ma_don"]
                 job = jobs.get(ma_don)
@@ -253,7 +266,7 @@ class AutoPrinter:
                     res.skipped_khoa += 1
                     continue
                 stt, dv = inputs.get(ma_don, ("", None))
-                plan = plan_label(self.store.label_lines(ma_don), stt, dv, now)
+                plan = plan_label(self.store.label_lines(ma_don), stt, dv, now, catalog)
                 if plan.blocked:
                     self._block(ma_don, o, plan, client, res, now)
                     continue
