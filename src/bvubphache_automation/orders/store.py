@@ -615,7 +615,7 @@ class OrderStore:
         liều và số lô, nên sửa liều hoặc lô ở eHospital thì file sau có dòng mới mà dòng cũ vẫn nằm trong kho.
         App không biết chắc file sau thay hay thêm vào file trước: sửa liều, đổi lô, rút thuốc trông giống hệt Đã pha
         của đơn đến làm hai lần (ví dụ cùng thuốc dùng hai lô, mỗi lô đến ở một file). Nên (nghi ngờ thì không in):
-          - mọi dòng Đã pha của đơn đều có trong file Đã pha mới nhất có đơn này (eHospital xuất cả ngày, file sau
+          - mọi dòng Đã pha của đơn đều có trong file Đã pha mới nhất có đơn này (file sau
             lặp lại đủ đơn): dùng như thường;
           - có dòng Đã pha cũ (kể cả dung môi) không còn trong file mới nhất: đánh dấu stale, dựng nhãn để DS kiểm
             tra rồi in tay. Không cộng, không bỏ dòng nào, nên không in dư cũng không in thiếu.

@@ -9,7 +9,7 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
   đơn giữ cả dòng Đã pha cũ lẫn dòng mới rồi cộng lại (1 lọ 150 mg sửa thành 2 lọ thì nhãn ra 450 mg). App không biết
   chắc file sau thay hay thêm vào file trước (sửa liều, đổi lô, rút thuốc trông giống Đã pha của đơn đến làm hai lần,
   ví dụ cùng thuốc dùng hai lô ở hai file), nên theo rule nghi ngờ thì không in:
-  - mọi dòng Đã pha của đơn có trong file Đã pha mới nhất (eHospital xuất cả ngày nên file sau lặp lại đủ đơn): in
+  - mọi dòng Đã pha của đơn có trong file Đã pha mới nhất (file sau lặp lại đủ đơn, như khi xuất cả ngày): in
     như thường;
   - file mới nhất thiếu bất kỳ dòng nào của file trước (kể cả dung môi, cùng lô khác số lượng): không tự in, trạng
     thái "Cần in tay" để DS kiểm tra. Không cộng, không bỏ dòng nào, nên không in dư và không in thiếu.
