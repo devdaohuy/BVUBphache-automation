@@ -51,6 +51,7 @@ class LabelLine:
     so_lo: str = ""
     han_dung: str = ""  # YYYY-MM-DD
     ngay_pha: str = ""  # YYYY-MM-DD (file Đã pha)
+    stale: bool = False  # dòng Đã pha cũ, thuốc này không còn trong file Đã pha mới nhất của đơn (xem store.label_lines)
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,7 @@ def birth_year(text: str) -> str:
     return m.group(0) if m else (text or "").strip()
 
 
+STALE_REASON = "Đã pha của đơn đổi giữa hai lần xuất (có thuốc không còn ở lần sau), cần DS kiểm tra rồi in tay"
 MULTI_VEHICLE_REASON = "Đơn có nhiều thuốc và dung môi, cần in tay trên web"
 
 
@@ -233,6 +235,11 @@ def plan_label(
     plan = LabelPlan(source=use[0].format if use else "")
     if not use:
         plan.reason = "Đơn không có dòng thuốc"
+        return plan
+    stale = [ln for ln in da_pha if ln.stale]
+    if stale:
+        plan.reason = STALE_REASON
+        plan.detail = ", ".join(dict.fromkeys(ln.ten_thuoc for ln in stale))
         return plan
 
     conflicts = same_active_conflicts(use)

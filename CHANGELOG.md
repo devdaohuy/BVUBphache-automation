@@ -4,6 +4,15 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.9.4 (nhánh thử)
+- **Sửa lỗi cộng dư liều khi Đã pha bị sửa giữa hai lần xuất** (tìm ra 23/12, anh Huy đồng ý sửa 24/12). Trước đây kho
+  đơn giữ cả dòng Đã pha cũ lẫn dòng mới rồi cộng lại (1 lọ 150 mg sửa thành 2 lọ thì nhãn ra 450 mg). Giờ app lấy
+  theo file Đã pha mới nhất có đơn đó (Đã pha là chuẩn nhất):
+  - thuốc có trong file mới nhất: dùng đúng dòng của file đó (liều, số lô mới), dòng cũ của thuốc đó bỏ;
+  - thuốc chỉ có ở file cũ, không còn ở file mới nhất: không biết thuốc bị rút hay Đã pha của đơn đến làm hai lần,
+    nên không tự in, trạng thái "Cần in tay" để DS kiểm tra.
+  Tính lúc dựng nhãn nên dữ liệu đã nằm sẵn trong kho trên máy treo cũng được tính đúng, không cần xóa kho.
+
 ### Bản 0.9.3
 - **Đơn nhiều thuốc kèm dung môi (2 nhãn trở lên) in được** (anh Huy 23/12): app hỏi worker cách web chia nhãn và
   ghép dung môi cho đơn (`POST /integrations/automation/order-labels`, xem docs/automation-labels/order-labels.md),

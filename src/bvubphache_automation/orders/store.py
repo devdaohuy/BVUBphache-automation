@@ -221,6 +221,11 @@ class UpsertResult:
     new_raw_indexes: list[int] = field(default_factory=list)  # số dòng Excel của dòng thuốc mới thêm
 
 
+def _drug_key(r: Any) -> str:
+    """Khóa thuốc giống _drug_key_sql: mã thuốc, không có thì tên thuốc viết hoa."""
+    return f"M:{r['ma_thuoc']}" if r["ma_thuoc"] else f"T:{str(r['ten_thuoc'] or '').upper()}"
+
+
 def _drug_key_sql() -> str:
     return "CASE WHEN ma_thuoc <> '' THEN 'M:' || ma_thuoc ELSE 'T:' || UPPER(ten_thuoc) END"
 
@@ -609,15 +614,42 @@ class OrderStore:
         return [dict(r) for r in rows]
 
     def label_lines(self, ma_don: str) -> list[Any]:
-        """Các dòng thuốc của một đơn, dạng printing.label_rules.LabelLine."""
+        """Các dòng thuốc của một đơn, dạng printing.label_rules.LabelLine.
+
+        Đã pha bị sửa giữa hai lần xuất (lỗi tìm ra 23/12, anh Huy đồng ý sửa 24/12): kho giữ mỗi dòng theo khóa có
+        liều và số lô, nên sửa liều hoặc lô ở eHospital thì file sau có dòng mới mà dòng cũ vẫn nằm trong kho.
+        Đã pha là chuẩn nhất, nên lấy theo file Đã pha mới nhất có đơn này:
+          - dòng Đã pha có trong file mới nhất: dùng;
+          - dòng cũ mà thuốc đó (cùng mã thuốc) có trong file mới nhất: đã bị thay (sửa liều, đổi lô), bỏ;
+          - dòng cũ mà thuốc đó không có trong file mới nhất: không biết thuốc bị rút hay Đã pha của đơn đến làm hai
+            lần, nên giữ lại và đánh dấu stale; dựng nhãn sẽ để DS in tay (nghi ngờ thì không in).
+        Áp dụng lúc đọc, nên dữ liệu cũ đã nằm trong kho cũng được tính đúng, không cần sửa kho."""
         from ..printing.label_rules import LabelLine
 
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM lines WHERE ma_don = ? ORDER BY format DESC, id", (str(ma_don),)
+                "SELECT l.*, COALESCE(f.file_time, '') AS f_time, COALESCE(l.last_file_id, 0) AS f_id"
+                " FROM lines AS l LEFT JOIN files AS f ON f.id = l.last_file_id"
+                " WHERE l.ma_don = ? ORDER BY l.format DESC, l.id",
+                (str(ma_don),),
             ).fetchall()
+        dp = [r for r in rows if r["format"] == "DA_PHA"]
+        latest = max(((r["f_time"], r["f_id"]) for r in dp), default=None)
+        current = [r for r in dp if (r["f_time"], r["f_id"]) == latest]
+        current_drugs = {_drug_key(r) for r in current}
+        stale_ids = set()
+        skip_ids = set()
+        for r in dp:
+            if (r["f_time"], r["f_id"]) == latest:
+                continue
+            if _drug_key(r) in current_drugs:
+                skip_ids.add(r["id"])  # đã bị dòng mới của cùng thuốc thay
+            else:
+                stale_ids.add(r["id"])
         out = []
         for r in rows:
+            if r["id"] in skip_ids:
+                continue
             try:
                 row = json.loads(r["row_json"] or "{}")
             except ValueError:
@@ -628,7 +660,7 @@ class OrderStore:
                     ngay_sinh=str(row.get("NgaySinh") or ""), ma_thuoc=r["ma_thuoc"], ten_thuoc=r["ten_thuoc"],
                     hoat_chat=str(row.get("HoatChat") or ""), ham_luong=str(row.get("HamLuong") or ""),
                     don_vi=r["don_vi"], so_luong=r["lieu_dung"], so_lo=r["so_lo"], han_dung=r["han_dung"],
-                    ngay_pha=r["ngay_pha"],
+                    ngay_pha=r["ngay_pha"], stale=r["id"] in stale_ids,
                 )
             )
         return out
