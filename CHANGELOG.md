@@ -6,11 +6,13 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ### Bản 0.9.4 (nhánh thử)
 - **Sửa lỗi cộng dư liều khi Đã pha bị sửa giữa hai lần xuất** (tìm ra 23/12, anh Huy đồng ý sửa 24/12). Trước đây kho
-  đơn giữ cả dòng Đã pha cũ lẫn dòng mới rồi cộng lại (1 lọ 150 mg sửa thành 2 lọ thì nhãn ra 450 mg). Giờ app lấy
-  theo file Đã pha mới nhất có đơn đó (Đã pha là chuẩn nhất):
-  - thuốc có trong file mới nhất: dùng đúng dòng của file đó (liều, số lô mới), dòng cũ của thuốc đó bỏ;
-  - thuốc chỉ có ở file cũ, không còn ở file mới nhất: không biết thuốc bị rút hay Đã pha của đơn đến làm hai lần,
-    nên không tự in, trạng thái "Cần in tay" để DS kiểm tra.
+  đơn giữ cả dòng Đã pha cũ lẫn dòng mới rồi cộng lại (1 lọ 150 mg sửa thành 2 lọ thì nhãn ra 450 mg). App không biết
+  chắc file sau thay hay thêm vào file trước (sửa liều, đổi lô, rút thuốc trông giống Đã pha của đơn đến làm hai lần,
+  ví dụ cùng thuốc dùng hai lô ở hai file), nên theo rule nghi ngờ thì không in:
+  - mọi dòng Đã pha của đơn có trong file Đã pha mới nhất (eHospital xuất cả ngày nên file sau lặp lại đủ đơn): in
+    như thường;
+  - file mới nhất thiếu bất kỳ dòng nào của file trước (kể cả dung môi, cùng lô khác số lượng): không tự in, trạng
+    thái "Cần in tay" để DS kiểm tra. Không cộng, không bỏ dòng nào, nên không in dư và không in thiếu.
   Tính lúc dựng nhãn nên dữ liệu đã nằm sẵn trong kho trên máy treo cũng được tính đúng, không cần xóa kho.
 
 ### Bản 0.9.3

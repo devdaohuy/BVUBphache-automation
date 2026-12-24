@@ -51,7 +51,7 @@ class LabelLine:
     so_lo: str = ""
     han_dung: str = ""  # YYYY-MM-DD
     ngay_pha: str = ""  # YYYY-MM-DD (file Đã pha)
-    stale: bool = False  # dòng Đã pha cũ, thuốc này không còn trong file Đã pha mới nhất của đơn (xem store.label_lines)
+    stale: bool = False  # dòng Đã pha cũ không còn trong file Đã pha mới nhất của đơn (xem store.label_lines)
 
 
 @dataclass(frozen=True)
@@ -217,7 +217,7 @@ def birth_year(text: str) -> str:
     return m.group(0) if m else (text or "").strip()
 
 
-STALE_REASON = "Đã pha của đơn đổi giữa hai lần xuất (có thuốc không còn ở lần sau), cần DS kiểm tra rồi in tay"
+STALE_REASON = "Đã pha của đơn đổi giữa hai lần xuất (file sau thiếu dòng của file trước), cần DS kiểm tra rồi in tay"
 MULTI_VEHICLE_REASON = "Đơn có nhiều thuốc và dung môi, cần in tay trên web"
 
 
