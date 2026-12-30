@@ -24,10 +24,11 @@ from ..settings import SettingsStore
 from ..userlog import UserLogEntry, UserLogHandler
 from . import theme, viewmodel
 from .labels_page import LabelsPage
+from .loader import PageLoader
 from .orders_pages import DrugsPage, OrdersPage
 from .pages import DevLogPage, OverviewPage, Page, SettingsPage, UserLogPage
 from .status_view import toggle_message
-from .widgets import Pill, SidebarItem, Toast, animate
+from .widgets import Pill, SidebarItem, Toast, put
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,11 @@ REFRESH_MS = 1000
 HOTKEY_POLL_MS = 100
 EXPORT_KEY = "ehos_export"  # chức năng phím tắt bật/tắt
 USER_ENTRIES_KEEP = 1000
+WARM_FIRST_MS = 400  # mở app xong bao lâu thì bắt đầu dựng sẵn các trang chưa mở
+WARM_STEP_MS = 60  # nghỉ giữa hai trang để vẫn bấm được trong lúc dựng
+# Luồng nền (đọc file Excel, xét in nhãn) phải nhường cho màn hình sau chừng này giây. Python mặc định 0,005: mỗi lệnh
+# vẽ của tkinter chờ tới 5 ms, một bảng vài trăm lệnh thành đứng vài giây đúng lúc app đang đọc file.
+SWITCH_INTERVAL = 0.0005
 
 NAV = (
     ("overview", "home", "Tổng quan", OverviewPage),
@@ -103,7 +109,9 @@ class MainWindow:
         self._hotkey_queue: queue.Queue[str] = queue.Queue()
         self._parse_hotkey(hotkey_export)
 
+        sys.setswitchinterval(min(sys.getswitchinterval(), SWITCH_INTERVAL))
         self.root = tk.Tk()
+        self.loader = PageLoader(self.root)  # luồng nạp dữ liệu cho các trang
         self.root.title(f"{APP_NAME} v{__version__}")
         self.root.geometry("1280x800")
         self.root.minsize(1000, 640)
@@ -115,9 +123,9 @@ class MainWindow:
         self.toast = Toast(self.root, self.fonts)
         self._build_status_window()
         self._start_hotkey()
-        self._page_anim = None
         self.show("overview")
         self._refresh()
+        self.root.after(WARM_FIRST_MS, self._warm_pages)
 
     @property
     def printer_enabled(self) -> bool:
@@ -177,20 +185,43 @@ class MainWindow:
         self.current = ""
 
     def show(self, key: str) -> None:
+        """Chuyển trang. Các trang dựng một lần lúc mở app và giữ nguyên: trang mới đặt đè lên trang cũ rồi mới cất
+        trang cũ, nên không lộ nền trống và không phải xếp lại bố cục. Dữ liệu mới (nếu có) nạp sau ở luồng nền."""
         if key == self.current:
             return
-        if self.current:
-            self.pages[self.current].pack_forget()
-        self.current = key
+        previous, self.current = self.current, key
         page = self.pages[key]
-        # Hiệu ứng chuyển trang: trang mới trượt nhẹ từ phải sang.
-        if self._page_anim:
-            self._page_anim()
-        page.pack(fill="both", expand=True, padx=(36, 0))
-        self._page_anim = animate(page, 180, lambda t: page.pack_configure(padx=(int(36 * (1 - t)), 0)))
+        page.place(x=0, y=0, relwidth=1, relheight=1)
+        page.lift()
+        if previous:
+            self.pages[previous].place_forget()
         for k, item in self.nav_items.items():
-            item.set_active(k == key)
-        self._refresh_page()
+            if item.active != (k == key):
+                item.set_active(k == key)
+        page.refresh()
+
+    def _warm_pages(self, keys: list[str] | None = None) -> None:
+        """Dựng sẵn từng trang ở phía sau trang đang xem, để lần bấm đầu tiên cũng hiện ngay."""
+        if keys is None:
+            keys = [k for k in self.pages if k != self.current]
+        if not keys:
+            return
+        key, rest = keys[0], keys[1:]
+        page = self.pages[key]
+        try:
+            if key != self.current and not page.winfo_ismapped():
+                page.place(x=0, y=0, relwidth=1, relheight=1)
+                page.lower(self.pages[self.current])
+                page.refresh()
+                self.root.update_idletasks()
+                page.place_forget()
+        except Exception:  # noqa: BLE001 - dựng sẵn không được thì lúc bấm mới dựng
+            log.exception("Không dựng sẵn được trang %s", key)
+        self.root.after(WARM_STEP_MS, lambda: self._warm_pages(rest))
+
+    def page_ready(self, key: str) -> bool:
+        """Trang đang hiện và đã có dữ liệu mới nhất (công cụ đo và chụp ảnh dùng để biết lúc nào xong)."""
+        return self.current == key and self.pages[key].is_current
 
     def _build_status_window(self) -> None:
         if self._status_window_pos == "off" or self.activity_log is None:
@@ -316,8 +347,8 @@ class MainWindow:
         if self.side_hotkey is not None:
             on = self.export_enabled()
             state = "đang BẬT" if on else "đang TẮT"
-            self.side_hotkey.configure(
-                text=f"⌨ {self.hotkey_label}\nTự xuất Excel {state}", fg="#7ee2a8" if on else "#ffc857"
+            put(
+                self.side_hotkey, text=f"⌨ {self.hotkey_label}\nTự xuất Excel {state}", fg="#7ee2a8" if on else "#ffc857"
             )
 
     def _on_close(self) -> None:
@@ -369,5 +400,6 @@ class MainWindow:
         try:
             self.root.mainloop()
         finally:
+            self.loader.stop()
             if self._global_hotkey is not None:
                 self._global_hotkey.stop()

@@ -6,7 +6,7 @@ import logging
 import socket
 import threading
 import tkinter as tk
-from datetime import datetime
+from datetime import date, datetime
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING
 
@@ -15,7 +15,8 @@ from ..core.runner import FeatureView
 from ..userlog import ERROR, INFO, OK, WARN, user_event
 from . import theme, viewmodel
 from .status_view import shorten
-from .widgets import Card, CardLabel, CountLabel, IconBadge, Pill, ScrollFrame
+from .tree_sync import Row, TreeSync
+from .widgets import Card, CardLabel, CountLabel, IconBadge, Pill, ScrollFrame, put
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -53,6 +54,11 @@ class Page(ttk.Frame):
 
     def refresh(self) -> None:
         """Gọi mỗi giây khi trang đang hiện."""
+
+    @property
+    def is_current(self) -> bool:
+        """Màn hình đang hiện dữ liệu mới nhất (trang nạp ở luồng nền thì có lúc chưa)."""
+        return True
 
 
 # ====================================================================== Tổng quan
@@ -119,11 +125,11 @@ class FeatureCard(Card):
     def update_view(self, v: FeatureView, now: datetime) -> None:
         self.pill.set(viewmodel.status_text(v), viewmodel.status_tone(v.status))
         last, nxt, sched = viewmodel.timing_parts(v, now)
-        self.t_last.configure(text=f"◷  Lần gần nhất  {last}")
-        self.t_next.configure(text=f"⏭  Lần tới  {nxt}")
-        self.t_sched.configure(text=f"▦  Lịch  {sched}")
+        put(self.t_last, text=f"◷  Lần gần nhất  {last}")
+        put(self.t_next, text=f"⏭  Lần tới  {nxt}")
+        put(self.t_sched, text=f"▦  Lịch  {sched}")
         # Một hàng, không xuống dòng: dài quá thì cắt, xem đủ ở trang Nhật ký.
-        self.summary.configure(text=shorten(v.last_summary or "Chưa chạy lần nào.", self._chars))
+        put(self.summary, text=shorten(v.last_summary or "Chưa chạy lần nào.", self._chars))
         if self.enabled.get() != v.enabled:
             self.enabled.set(v.enabled)
 
@@ -139,6 +145,7 @@ class StatTile(Card):
         super().__init__(master, padding=14)
         fonts = theme.CURRENT_FONTS
         self.badge = IconBadge(self.body, fonts, icon_name, color, soft, size=42, font_size=16)
+        self._badge_colors = (color, soft)
         self.badge.pack(side="left", padx=(0, 12))
         box = ttk.Frame(self.body, style="Panel.TFrame")
         box.pack(side="left", fill="x", expand=True)
@@ -152,10 +159,12 @@ class StatTile(Card):
 
     def set(self, value: str, note: str = "", color: str = theme.TEXT, tone: str | None = None) -> None:
         self.value.set_value(value, fg=color)
-        self.note.configure(text=note)
+        put(self.note, text=note)
         if tone:
             fg, bg = theme.TONES[tone]
-            self.badge.set_colors(fg, bg)
+            if self._badge_colors != (fg, bg):
+                self._badge_colors = (fg, bg)
+                self.badge.set_colors(fg, bg)
 
 
 class OverviewPage(Page):
@@ -259,13 +268,13 @@ class OverviewPage(Page):
                 e = recent[i]
                 tone = viewmodel.KIND_TONES.get(e.event.kind, "off")
                 fg, bg = theme.TONES[tone]
-                dot.configure(text=viewmodel.KIND_ICONS.get(e.event.kind, "i"), fg=fg, bg=bg)
-                when.configure(text=f"{e.time:%H:%M}")
-                label.configure(text=e.event.title)
+                put(dot, text=viewmodel.KIND_ICONS.get(e.event.kind, "i"), fg=fg, bg=bg)
+                put(when, text=f"{e.time:%H:%M}")
+                put(label, text=e.event.title)
             else:
-                dot.configure(text="", bg=theme.CARD)
-                when.configure(text="")
-                label.configure(text="Chưa có việc nào." if i == 0 and not recent else "")
+                put(dot, text="", bg=theme.CARD)
+                put(when, text="")
+                put(label, text="Chưa có việc nào." if i == 0 and not recent else "")
 
 
 # ====================================================================== Nhật ký dược sĩ
@@ -311,39 +320,40 @@ class UserLogPage(Page):
             wraplength=900, justify="left",
         )
         self.detail_text.pack(anchor="w", fill="x", pady=(4, 0))
-        self._last_seq = 0
+        self.sync = TreeSync(self.tree)
+        self._shown: tuple | None = None  # (mục mới nhất, ngày, công tắc lọc) đang hiện
         self._entries: dict[str, object] = {}
         self.bind("<Configure>", lambda e: self.detail_text.configure(wraplength=max(300, e.width - 100)))
 
     def _reload(self) -> None:
-        self.tree.delete(*self.tree.get_children())
-        self._entries.clear()
-        self._last_seq = 0
+        self._shown = None
         self.refresh()
 
     def refresh(self) -> None:
-        new = [e for e in self.app.user_entries if e.seq > self._last_seq]
-        if not new:
+        entries = self.app.user_entries
+        shown = (entries[-1].seq if entries else 0, date.today(), self.only_problems.get())
+        if shown == self._shown:
             return
-        self._last_seq = new[-1].seq
+        picked = self._shown is None  # vừa đổi công tắc lọc: về đầu danh sách
+        self._shown = shown
         now = datetime.now()
-        for e in new:
+        self._entries = {}
+        rows = []
+        for e in reversed(entries):  # mới nhất ở trên
             if self.only_problems.get() and e.event.kind not in (ERROR, WARN):
                 continue
-            iid = str(e.seq)
             when, kind, text = viewmodel.log_row(e, now)
             icon = viewmodel.KIND_ICONS.get(e.event.kind, "i")
-            tags = [e.event.kind]
+            tags = (e.event.kind,)
             if e.event.kind == ERROR:
-                tags.append("error_row")
+                tags += ("error_row",)
             elif e.event.kind == WARN:
-                tags.append("warn_row")
-            self.tree.insert("", 0, iid=iid, values=(when, f"{icon}  {kind}", " ".join(text.split())), tags=tags)
-            self._entries[iid] = e
-        children = self.tree.get_children()
-        for iid in children[MAX_USER_ROWS:]:
-            self.tree.delete(iid)
-            self._entries.pop(iid, None)
+                tags += ("warn_row",)
+            rows.append(Row(str(e.seq), (when, f"{icon}  {kind}", " ".join(text.split())), tags))
+            self._entries[str(e.seq)] = e
+            if len(rows) >= MAX_USER_ROWS:
+                break
+        self.sync.update(rows, keep_view=not picked)
 
     def _show_detail(self) -> None:
         sel = self.tree.selection()
@@ -353,6 +363,43 @@ class UserLogPage(Page):
 
 
 # ====================================================================== Cài đặt
+
+
+class KhoaRow(tk.Frame):
+    """Một khoa trong danh sách ở trang Cài đặt."""
+
+    def __init__(self, master: tk.Misc, on_toggle, on_remove):
+        super().__init__(master, bg=theme.CARD)
+        self.name = ""
+        self.line = tk.Frame(self, bg=theme.BORDER, height=1)
+        self.body = ttk.Frame(self, style="Panel.TFrame", padding=(12, 6))
+        self.body.pack(fill="x")
+        self.var = tk.BooleanVar(self)
+        self.check = ttk.Checkbutton(self.body, style="Switch.TCheckbutton", variable=self.var,
+                                     command=lambda: on_toggle(self.name, self.var.get()))
+        self.check.pack(side="left")
+        self.btn_remove = ttk.Button(self.body, text="Xóa", command=lambda: on_remove(self.name))
+        self.meta = CardLabel(self.body, text="", kind="muted")
+        self.meta.pack(side="right", padx=12)
+
+    def set(self, item) -> None:
+        self.name = item.name
+        put(self.check, text=item.name)
+        put(self.meta, text=viewmodel.khoa_meta(item))
+        if self.var.get() != item.auto_print:
+            self.var.set(item.auto_print)
+        if (item.source == "tay") != bool(self.btn_remove.winfo_manager()):
+            if item.source == "tay":
+                self.btn_remove.pack(side="right", before=self.meta)
+            else:
+                self.btn_remove.pack_forget()
+
+    def show(self, first: bool) -> None:
+        if first:
+            self.line.pack_forget()
+        else:
+            self.line.pack(fill="x", before=self.body)
+        self.pack(fill="x")
 
 
 class SettingsPage(Page):
@@ -436,7 +483,9 @@ class SettingsPage(Page):
                 ttk.Button(grid, text="Mở", command=lambda p=path: app.open_path(p)).grid(row=r, column=2, padx=10, sticky="e")
         grid.columnconfigure(1, weight=1)
 
-        self._vars: dict[str, tk.BooleanVar] = {}
+        self._khoa_rows: dict[str, KhoaRow] = {}  # giữ lại để dùng tiếp, không dựng lại mỗi lần cài đặt đổi
+        self._shown_keys: list[str] | None = None
+        self.empty_label = CardLabel(self.list_box, text="", kind="muted", padding=12)
         self._revision = -1
         self._scanning = False
 
@@ -456,31 +505,27 @@ class SettingsPage(Page):
         if store is None:
             return
         items = store.khoa_list()
-        self.summary.configure(text=viewmodel.auto_print_summary(items, self.app.printer_enabled))
-        for child in self.list_box.winfo_children():
-            child.destroy()
-        self._vars.clear()
+        put(self.summary, text=viewmodel.auto_print_summary(items, self.app.printer_enabled))
         shown = viewmodel.filter_khoa(items, self.query.get())
+        known = {item.key for item in items}
+        for key in [k for k in self._khoa_rows if k not in known]:
+            self._khoa_rows.pop(key).destroy()
+        for item in shown:
+            row = self._khoa_rows.get(item.key)
+            if row is None:
+                row = self._khoa_rows[item.key] = KhoaRow(self.list_box, self._toggle, self._remove)
+            row.set(item)
+        keys = [item.key for item in shown]
+        if keys != self._shown_keys:
+            # Chỉ xếp lại khi danh sách đổi; bật / tắt hay đếm lại số lần thấy thì các hàng đứng yên.
+            for child in self.list_box.pack_slaves():
+                child.pack_forget()
+            for i, key in enumerate(keys):
+                self._khoa_rows[key].show(first=i == 0)
+            self._shown_keys = keys
         if not shown:
-            text = "Không có khoa nào khớp." if items else "Chưa có khoa nào trong danh sách."
-            CardLabel(self.list_box, text=text, kind="muted", padding=12).pack(anchor="w")
-            return
-        for i, item in enumerate(shown):
-            row = tk.Frame(self.list_box, bg=theme.CARD)
-            row.pack(fill="x")
-            if i:
-                tk.Frame(row, bg=theme.BORDER, height=1).pack(fill="x")
-            inner = ttk.Frame(row, style="Panel.TFrame", padding=(12, 6))
-            inner.pack(fill="x")
-            var = tk.BooleanVar(value=item.auto_print)
-            self._vars[item.key] = var
-            ttk.Checkbutton(
-                inner, text=item.name, style="Switch.TCheckbutton", variable=var,
-                command=lambda n=item.name, v=var: self._toggle(n, v.get()),
-            ).pack(side="left")
-            if item.source == "tay":
-                ttk.Button(inner, text="Xóa", command=lambda n=item.name: self._remove(n)).pack(side="right")
-            CardLabel(inner, text=viewmodel.khoa_meta(item), kind="muted").pack(side="right", padx=12)
+            put(self.empty_label, text="Không có khoa nào khớp." if items else "Chưa có khoa nào trong danh sách.")
+            self.empty_label.pack(anchor="w")
 
     # ---------------------------------------------------------------- hành động
     def _toggle(self, name: str, enabled: bool) -> None:
@@ -597,10 +642,13 @@ class DevLogPage(Page):
         self._last_seq = entries[-1].seq
         at_end = self.text.yview()[1] >= 0.999
         self.text.configure(state="normal")
-        for e in entries:
-            if self.only_errors.get() and e.level < logging.WARNING:
-                continue
-            self.text.insert("end", e.text + "\n", logging.getLevelName(e.level))
+        only_errors = self.only_errors.get()
+        pieces: list = []
+        for e in entries[-MAX_LOG_LINES:]:
+            if not (only_errors and e.level < logging.WARNING):
+                pieces += (e.text + "\n", logging.getLevelName(e.level))
+        if pieces:
+            self.text.insert("end", *pieces)  # một lệnh cho mọi dòng
         lines = int(self.text.index("end-1c").split(".")[0])
         if lines > MAX_LOG_LINES:
             self.text.delete("1.0", f"{lines - MAX_LOG_LINES}.0")
