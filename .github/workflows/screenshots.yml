@@ -23,7 +23,9 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Kiểm tra các trang trên màn hình thật của Windows
+        run: python -m pytest -q tests/test_ui_pages.py tests/test_plan_cache.py
       - name: Tạo dữ liệu giả
         run: python tools/screenshots/make_demo.py . demo
       - name: Chụp ảnh
@@ -34,6 +36,26 @@ jobs:
           python ..\tools\screenshots\shoot.py ..\shots
           Pop-Location
           Get-ChildItem shots
+      - name: Chụp thêm ở cỡ màn hình máy treo (1024x768)
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD\src"
+          $env:SHOOT_SIZE = "1024x708"
+          Push-Location demo
+          python ..\tools\screenshots\shoot.py ..\shots-1024
+          Pop-Location
+          Get-ChildItem shots-1024 | ForEach-Object { Copy-Item $_.FullName "shots\1024-$($_.Name)" }
+      - name: Đo thời gian chuyển trang, so với nhánh main trên cùng máy này
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          git fetch --depth=1 origin main
+          git worktree add ..\ban-main FETCH_HEAD
+          $env:PYTHONPATH = (Resolve-Path ..\ban-main\src).Path
+          python tools/bench/switch_pages.py truoc.json --ten main --repeats 5
+          $env:PYTHONPATH = "$PWD\src"
+          python tools/bench/switch_pages.py sau.json --ten "nhánh này" --repeats 5
+          python tools/bench/switch_pages.py --so-sanh truoc.json sau.json shots/do-chuyen-trang.txt
       - name: Đo độ mượt khi cuộn Danh sách đơn (dữ liệu giả nhân 12 lần)
         shell: pwsh
         continue-on-error: true

@@ -3,7 +3,7 @@
 Chạy trong thư mục demo: PYTHONPATH=src python tools/screenshots/shoot.py <thư mục ảnh>
 Windows dùng Pillow ImageGrab (workflow screenshots.yml), Linux dùng lệnh import của ImageMagick dưới xvfb.
 """
-import subprocess, sys, time
+import os, subprocess, sys, time
 if sys.platform == "win32":
     import ctypes
     try:
@@ -29,6 +29,8 @@ _gdi.printer_status = lambda name: (_gdi.describe_status(name, FAKE_PRINTER["sta
 import tkinter as _tk
 _probe = _tk.Tk(); SW, SH = _probe.winfo_screenwidth(), _probe.winfo_screenheight(); _probe.destroy()
 W, H = min(1440, SW), min(860, SH - 60)
+if os.environ.get("SHOOT_SIZE"):  # ví dụ 1024x708: cỡ màn hình máy treo trừ thanh tác vụ
+    W, H = (int(v) for v in os.environ["SHOOT_SIZE"].split("x"))
 orig = mw.MainWindow.run
 def run(self):
     r = self.root

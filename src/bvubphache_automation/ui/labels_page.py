@@ -3,7 +3,9 @@
 Bản 0.9: khung "Máy in nhãn" ở đầu trang cho DS thấy máy in nào đang dùng, Windows báo trạng thái gì, chọn máy in,
 in thử, mở hàng đợi, bật / tạm dừng in tự động. App in luôn khi có đơn, không chờ nhập STT / dịch vụ.
 
-Vòng in chạy ở printing/auto_print.py. Trang này ghi lựa chọn vào cài đặt / kho đơn và đánh thức vòng in.
+Vòng in chạy ở printing/auto_print.py và luôn tự đọc lại kho đơn trước khi in, không dùng gì của trang này.
+Danh sách đơn nạp ở luồng nền (xem orders_pages._StorePage). Mở lại trang thì thấy ngay bảng lần trước; khi bảng chưa
+kịp cập nhật, dòng đầu trang ghi "Đang cập nhật trạng thái in" để không ai nhầm trạng thái cũ là trạng thái lúc này. Trang này ghi lựa chọn vào cài đặt / kho đơn và đánh thức vòng in.
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ from ..printing.label_rules import brand_display, is_vehicle, plan_label
 from ..printing.label_view import FILTER_ALL, FILTERS, label_status, matches_filter, time_text, will_print
 from . import theme
 from .orders_pages import _StorePage
-from .widgets import Card, CardLabel, Pill
+from .tree_sync import Row, TreeSync
+from .widgets import Card, CardLabel, Pill, put
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -55,6 +58,32 @@ def today() -> datetime:
     return datetime.now()
 
 
+class PlanCache:
+    """Nhớ nhãn đã dựng của từng đơn để lần nạp sau khỏi dựng lại.
+
+    Chỉ dùng lại khi MỌI thứ plan_label nhận vào còn y nguyên (dòng thuốc, STT, dịch vụ, ngày, danh mục pha thuốc, cách
+    web chia nhãn), nên kết quả luôn giống hệt dựng mới. Chỉ dùng cho màn hình: vòng in luôn tự dựng lại."""
+
+    def __init__(self, plan=plan_label):
+        self._plan = plan
+        self._items: dict[str, tuple[tuple, object, object]] = {}  # mã đơn -> (đầu vào, danh mục, nhãn)
+
+    def get(self, ma_don: str, lines, stt: str, dv, day: datetime, catalog, web):
+        inputs = (tuple(lines), stt, dv, day.date(), None if web is None else tuple(web))
+        got = self._items.get(ma_don)
+        # Danh mục so bằng "is": file danh mục đổi thì CatalogFile tạo đối tượng mới.
+        if got is not None and got[1] is catalog and got[0] == inputs:
+            return got[2]
+        plan = self._plan(lines, stt, dv, day, catalog, web)
+        self._items[ma_don] = (inputs, catalog, plan)
+        return plan
+
+    def keep_only(self, codes) -> None:
+        wanted = set(codes)
+        for code in [c for c in self._items if c not in wanted]:
+            del self._items[code]
+
+
 class LabelsPage(_StorePage):
     nav_key = "labels"
     icon_name = "print"
@@ -74,6 +103,8 @@ class LabelsPage(_StorePage):
         self._preview_img = None
         self._plans: dict[str, object] = {}
         self._rows: dict[str, dict] = {}
+        self._day = ""  # ngày của danh sách đang hiện
+        self._plan_cache = PlanCache()
 
         # Bộ lọc (anh Huy 23/12): Tất cả, Yêu cầu, Đã pha, In nhãn, Không in nhãn; số đơn mỗi nhóm trong ngoặc.
         bar = ttk.Frame(self)
@@ -82,7 +113,7 @@ class LabelsPage(_StorePage):
         self.filter = tk.StringVar(value=FILTER_ALL)
         self._filter_buttons: dict[str, ttk.Radiobutton] = {}
         for kind, text in FILTERS:
-            btn = ttk.Radiobutton(bar, text=text, value=kind, variable=self.filter, command=self._apply_filter)
+            btn = ttk.Radiobutton(bar, text=text, value=kind, variable=self.filter, command=self._pick_filter)
             btn.pack(side="left", padx=(0, 14))
             self._filter_buttons[kind] = btn
         self._all_rows: list[tuple[str, tuple, str, bool, bool]] = []  # (mã đơn, giá trị cột, tông, đã pha, in)
@@ -120,6 +151,7 @@ class LabelsPage(_StorePage):
         xs.pack(side="bottom", fill="x")  # màn hình nhỏ (1024x768) vẫn kéo ngang xem đủ cột
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._on_select())
+        self.sync = TreeSync(self.tree)
         for seq in ("<KeyPress>", "<ButtonPress-1>", "<MouseWheel>"):
             self.tree.bind(seq, self.touch, add="+")
 
@@ -213,7 +245,7 @@ class LabelsPage(_StorePage):
         if current and current not in names:
             names = [current] + list(names)  # máy đang chọn mà Windows không có: vẫn hiện để DS thấy
         self._printer_names = list(names)
-        self.printer_combo.configure(values=self._printer_names)
+        put(self.printer_combo, values=self._printer_names)
         self._update_printer_card()
 
     def _update_printer_card(self) -> None:
@@ -231,16 +263,16 @@ class LabelsPage(_StorePage):
                 self.printer_state_pill.set(state.text, state.tone)
         on = bool(p is not None and p.printing_on)
         if on:
-            self.btn_toggle_print.configure(text="Tạm dừng in tự động", style="TButton")
+            put(self.btn_toggle_print, text="Tạm dừng in tự động", style="TButton")
             self.auto_pill.set("In tự động đang bật", "ok")
         else:
-            self.btn_toggle_print.configure(text="Bật in tự động", style="Accent.TButton")
+            put(self.btn_toggle_print, text="Bật in tự động", style="Accent.TButton")
             self.auto_pill.set("In tự động đang tạm dừng, chỉ xem trước", "off")
         has = "normal" if name else "disabled"
-        self.btn_test.configure(state="disabled" if self._test_running or not name else "normal")
-        self.btn_queue.configure(state=has)
-        self.btn_toggle_print.configure(state="normal" if p is not None else "disabled")
-        self.printer_note.configure(text=self._printer_note(p, name))
+        put(self.btn_test, state="disabled" if self._test_running or not name else "normal")
+        put(self.btn_queue, state=has)
+        put(self.btn_toggle_print, state="normal" if p is not None else "disabled")
+        put(self.printer_note, text=self._printer_note(p, name))
 
     def _printer_note(self, p, name: str) -> str:
         parts = []
@@ -317,7 +349,7 @@ class LabelsPage(_StorePage):
         if p is None or not name or self._test_running:
             return
         self._test_running = True
-        self.btn_test.configure(state="disabled")
+        put(self.btn_test, state="disabled")
 
         def work():
             try:
@@ -359,13 +391,6 @@ class LabelsPage(_StorePage):
         if self.app.print_loop is not None:
             self.app.print_loop.wake()
 
-    def refresh(self) -> None:
-        super().refresh()
-        try:
-            self._update_printer_card()
-        except Exception:  # noqa: BLE001
-            log.exception("Lỗi vẽ khung máy in")
-
     # ------------------------------------------------------------ dữ liệu
     @property
     def printer(self):
@@ -378,6 +403,10 @@ class LabelsPage(_StorePage):
         p = self.printer
         if p is None:
             return ""
+        if self.load_failed:
+            return "Chưa cập nhật được danh sách, trạng thái in có thể cũ (xem trang Kỹ thuật)"
+        if not self.is_current:
+            return "Đang cập nhật trạng thái in..."
         res = p.last_result
         if p.last_run is None:
             return "Chưa xét lượt in nào"
@@ -386,70 +415,104 @@ class LabelsPage(_StorePage):
             text += f" · {res.error}"
         return text
 
-    def reload(self) -> None:
-        store = self.store
-        printing_on = bool(self.printer and self.printer.printing_on)
-        printer_ready = bool(self.printer is None or self.printer.printer_ready)
+    def data_key(self) -> tuple:
+        """Mọi thứ làm chữ trên trang đổi: kho đơn, ngày, cài đặt khoa, danh mục pha thuốc, công tắc và máy in."""
+        p, settings = self.printer, self.app.settings
+        catalog = p.catalog() if p is not None else None
+        return (
+            self.store.revision, today().strftime("%Y-%m-%d"), settings.revision if settings else 0,
+            (catalog.read_at, id(catalog)) if catalog is not None else None,
+            bool(p and p.printing_on), bool(p is None or p.printer_ready),
+        )
+
+    def params(self) -> tuple:
+        return ()
+
+    def refresh(self) -> None:
+        if self.store is not None and self._day and self._day != today().strftime("%Y-%m-%d"):
+            # Sang ngày mới: bỏ ngay danh sách hôm qua, trang này chỉ dành cho đơn hôm nay.
+            self._day = ""
+            self._rows, self._plans, self._all_rows = {}, {}, []
+            self._apply_filter()
+        super().refresh()
+        try:
+            self._update_printer_card()
+        except Exception:  # noqa: BLE001
+            log.exception("Lỗi vẽ khung máy in")
+
+    def load(self, params: tuple) -> dict:
+        store, printer, settings = self.store, self.printer, self.app.settings
+        printing_on = bool(printer and printer.printing_on)
+        printer_ready = bool(printer is None or printer.printer_ready)
+        only_da_pha = bool(printer is not None and printer.cfg.only_da_pha)
         day = today()
-        catalog = self.printer.catalog() if self.printer is not None else None
+        catalog = printer.catalog() if printer is not None else None
         orders = store.label_orders(day.strftime("%Y-%m-%d"))
         codes = [o["ma_don"] for o in orders]
         jobs = store.label_jobs(codes)
         inputs = store.label_inputs(codes)
-        settings = self.app.settings
-        self._rows.clear()
-        self._plans.clear()
-        self._all_rows = []
+        out: dict = {"day": day.strftime("%Y-%m-%d"), "rows": {}, "plans": {}, "all_rows": []}
         for index, o in enumerate(orders):
             ma_don = o["ma_don"]
             so_tt = len(orders) - index  # danh sách mới trước: đơn đầu tiên trong ngày là số 1
             stt, dv = inputs.get(ma_don, ("", None))
             lines = store.label_lines(ma_don)
-            web = self.printer.cached_web_labels(ma_don) if self.printer is not None else None
-            plan = plan_label(lines, stt, dv, day, catalog, web)
-            self._plans[ma_don] = plan
+            web = printer.cached_web_labels(ma_don) if printer is not None else None
+            plan = self._plan_cache.get(ma_don, lines, stt, dv, day, catalog, web)
+            out["plans"][ma_don] = plan
             job = jobs.get(ma_don)
+            job = dict(job) if job is not None else None
             khoa_on = bool(settings and settings.should_auto_print(o["khoa"] or ""))
             if plan.blocked and job is None:
                 text, tone = "Bị chặn: trùng hoạt chất", "error"
             elif not plan.ok and job is None and khoa_on:
                 text, tone = "Cần in tay trên web", "warn"
             else:
-                only_da_pha = bool(self.printer is not None and self.printer.cfg.only_da_pha)
                 waiting = only_da_pha and not any(ln.format == "DA_PHA" for ln in lines)
                 text, tone = label_status(job, stt, dv, khoa_on, printing_on, printer_ready, waiting)
             if job is not None and job["printed_at"]:
                 text += f" {time_text(job['printed_at'])}"
             thuoc = ", ".join(lb.ten_thuoc for lb in plan.labels) or drug_names(lines)
             loai = "" if dv is None else ("Dịch vụ" if dv else "BHYT")
-            self._rows[ma_don] = {"order": o, "job": job, "stt": stt, "dv": dv, "text": text}
+            out["rows"][ma_don] = {"order": o, "job": job, "stt": stt, "dv": dv, "text": text}
             da_pha = bool(o.get("dp_lines"))
             phan_loai = "Đã pha" if da_pha else "Yêu cầu"
             prints = will_print(job, plan.ok, plan.blocked, khoa_on)
-            values = (so_tt, ma_don, phan_loai, o.get("ngay_y_lenh_text") or "", o["khoa"], o["ten_bn"],
+            values = (so_tt, ma_don, phan_loai, o.get("ngay_y_lenh_text") or "", o["khoa"] or "", o["ten_bn"] or "",
                       thuoc, stt, loai, text)
-            self._all_rows.append((ma_don, values, tone, da_pha, prints))
-        self._apply_filter()
+            out["all_rows"].append((ma_don, values, tone, da_pha, prints))
+        self._plan_cache.keep_only(codes)
+        return out
 
-    def _apply_filter(self) -> None:
+    def apply(self, model: dict, params_changed: bool) -> None:
+        before = self._rows.get(self._selected), self._plans.get(self._selected)
+        self._day = model["day"]
+        self._rows, self._plans, self._all_rows = model["rows"], model["plans"], model["all_rows"]
+        self._apply_filter()
+        # Đơn đang chọn đổi trạng thái (ví dụ vừa in xong) thì khung bên phải đổi theo, không đụng ô đang nhập.
+        if self._selected and (self._rows.get(self._selected), self._plans.get(self._selected)) != before:
+            self._show_selected()
+
+    def _pick_filter(self) -> None:
+        self._apply_filter(picked=True)
+
+    def _apply_filter(self, picked: bool = False) -> None:
         """Hiện các đơn hợp bộ lọc đang chọn, ghi số đơn mỗi nhóm lên nút lọc."""
         kind = self.filter.get()
         for k, text in FILTERS:
             n = sum(1 for _m, _v, _t, dp, pr in self._all_rows if matches_filter(k, dp, pr))
-            self._filter_buttons[k].configure(text=f"{text} ({n})")
+            put(self._filter_buttons[k], text=f"{text} ({n})")
         keep = self._selected
-        yview = self.tree.yview()[0]
-        self.tree.delete(*self.tree.get_children())
-        shown = set()
-        for ma_don, values, tone, da_pha, prints in self._all_rows:
-            if matches_filter(kind, da_pha, prints):
-                self.tree.insert("", "end", iid=ma_don, values=values, tags=(tone,))
-                shown.add(ma_don)
-        if keep and keep in shown:
-            self.tree.selection_set(keep)
-            self.tree.see(keep)
+        rows = [Row(ma_don, values, (tone,)) for ma_don, values, tone, da_pha, prints in self._all_rows
+                if matches_filter(kind, da_pha, prints)]
+        self.sync.update(rows, keep_view=not picked)
+        if keep and self.tree.exists(keep):
+            if picked:
+                self.tree.selection_set(keep)
+                self.tree.see(keep)
         else:
-            self.tree.yview_moveto(yview)
+            if picked:
+                self.tree.yview_moveto(0)
             if keep:
                 self._selected = ""
                 self._show_selected()
@@ -531,7 +594,6 @@ class LabelsPage(_StorePage):
         if self.app.print_loop is not None:
             self.app.print_loop.wake()
         self.mark_dirty()
-        self._show_selected()
         self.app.toast.show(f"Đã lưu đơn {code}", f"STT {stt or '(trống)'}, {DV_LABELS[self.dv.get()].lower()}", "ok")
 
     def _reprint(self) -> None:

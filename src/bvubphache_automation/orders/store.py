@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS lines (
     UNIQUE(format, row_key)
 );
 CREATE INDEX IF NOT EXISTS lines_order ON lines(order_key);
+CREATE INDEX IF NOT EXISTS lines_ma_don ON lines(ma_don);  -- label_lines hỏi từng đơn, không có thì đọc hết kho
 CREATE INDEX IF NOT EXISTS lines_day ON lines(ngay_y_lenh);
 CREATE INDEX IF NOT EXISTS lines_khoa ON lines(khoa);
 CREATE INDEX IF NOT EXISTS lines_drug ON lines(ma_thuoc, ten_thuoc);

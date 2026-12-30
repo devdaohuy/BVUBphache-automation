@@ -12,6 +12,19 @@ from .colors import blend, count_steps, ease_out
 FRAME_MS = 16  # ~60 khung hình/giây cho hiệu ứng ngắn
 
 
+_UNSET = object()
+
+
+def put(widget: tk.Misc, **options) -> None:
+    """configure() nhưng chỉ gửi tùy chọn có giá trị khác lần put() trước, để cập nhật mỗi giây không vẽ lại thừa.
+    Tùy chọn nào đã đặt bằng put() thì mọi chỗ khác cũng phải đặt bằng put()."""
+    last = widget.__dict__.setdefault("_put_options", {})
+    changed = {k: v for k, v in options.items() if last.get(k, _UNSET) != v}
+    if changed:
+        widget.configure(**changed)
+        last.update(changed)
+
+
 def animate(widget: tk.Misc, duration_ms: int, step: Callable[[float], None], done: Callable[[], None] | None = None):
     """Chạy step(t) với t từ 0 tới 1 (đã làm chậm dần) trong duration_ms. Trả về hàm hủy."""
     frames = max(1, duration_ms // FRAME_MS)
@@ -148,8 +161,22 @@ class Chip(tk.Frame):
         if tone == "off":
             fg, soft = theme.TEXT, "#f1f3f6"
         super().__init__(master, bg=soft)
-        tk.Label(self, text=label, font=fonts.caption, bg=soft, fg=theme.MUTED).pack(side="left", padx=(8, 4), pady=3)
-        tk.Label(self, text=value, font=fonts.body_bold, bg=soft, fg=fg).pack(side="left", padx=(0, 8), pady=3)
+        self._label = tk.Label(self, text=label, font=fonts.caption, bg=soft, fg=theme.MUTED)
+        self._label.pack(side="left", padx=(8, 4), pady=3)
+        self._value = tk.Label(self, text=value, font=fonts.body_bold, bg=soft, fg=fg)
+        self._value.pack(side="left", padx=(0, 8), pady=3)
+
+    def set(self, label: str, value: str, tone: str = "off") -> None:
+        fg, soft = theme.TONES.get(tone, theme.TONES["off"])
+        if tone == "off":
+            fg, soft = theme.TEXT, "#f1f3f6"
+        put(self, bg=soft)
+        put(self._label, text=label, bg=soft)
+        put(self._value, text=value, bg=soft, fg=fg)
+
+    def needed_width(self) -> int:
+        """Bề rộng cần cho ô. Tính từ hai nhãn (tkinter biết ngay khi đổi chữ), khỏi phải ép tính lại cả màn hình."""
+        return self._label.winfo_reqwidth() + self._value.winfo_reqwidth() + 8 + 4 + 8
 
 
 class SidebarItem(tk.Frame):

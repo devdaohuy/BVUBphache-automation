@@ -4,6 +4,20 @@ Ghi theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản 
 
 ## [Chưa phát hành]
 
+### Bản 0.9.5
+- **Chuyển trang hiện ngay** (anh Huy 30/12: mỗi lần mở một trang app như dựng lại từ đầu, chờ lâu). Đo bằng
+  `tools/bench/switch_pages.py`, nguyên nhân theo thứ tự nặng nhẹ:
+  - Bảng bị xóa hết rồi thêm lại từng hàng ngay trên luồng màn hình. Mỗi lệnh vẽ phải chờ luồng nền nhường tới 5 ms,
+    nên đúng lúc app đang đọc file Excel thì cả màn hình đứng nhiều giây.
+  - Trang In nhãn đọc lại cả kho đơn một lần cho mỗi đơn (thiếu chỉ mục theo mã đơn), rồi dựng lại nhãn của mọi đơn.
+  - Hiệu ứng trượt xếp lại bố cục cả trang ở từng khung hình trong 180 ms.
+- Cách mới: các trang dựng sẵn lúc mở app và giữ nguyên, bỏ hiệu ứng trượt; dữ liệu nạp ở luồng riêng (`ui/loader.py`);
+  bảng chỉ cập nhật phần thay đổi trong một lệnh (`ui/tree_sync.py`), giữ chỗ đang cuộn, hàng đang chọn, đơn đang đóng;
+  luồng nền phải nhường màn hình nhanh hơn; kho đơn có thêm chỉ mục theo mã đơn.
+- Trang In nhãn: khi bảng chưa kịp cập nhật thì đầu trang ghi "Đang cập nhật trạng thái in...", nạp lỗi thì ghi trạng
+  thái có thể cũ; sang ngày mới thì bỏ ngay danh sách hôm qua. Khung bên phải đổi theo khi đơn đang chọn đổi trạng thái.
+- Không đổi quy tắc nhập, quy tắc in, nội dung nhãn, bước giữ đơn, lịch chạy hay cài đặt mặc định.
+
 ### Bản 0.9.3
 - **Đơn nhiều thuốc kèm dung môi (2 nhãn trở lên) in được** (anh Huy 23/12): app hỏi worker cách web chia nhãn và
   ghép dung môi cho đơn (`POST /integrations/automation/order-labels`, xem docs/automation-labels/order-labels.md),

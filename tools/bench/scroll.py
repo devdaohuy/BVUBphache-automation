@@ -97,6 +97,8 @@ def run(self):
             t = time.perf_counter()
             p.mark_dirty()
             r.update()
+            while not getattr(p, "is_current", True):  # bản 0.9.5 nạp ở luồng nền
+                r.update()
             reloads.append(time.perf_counter() - t)
         say(f"Vẽ lại cả bảng: trung bình {sum(reloads) / len(reloads) * 1000:.0f} ms, chậm nhất {max(reloads) * 1000:.0f} ms")
         # thử từng phần ảnh của Sun Valley (cộng dồn, chỉ để đo, tắt nhãn)

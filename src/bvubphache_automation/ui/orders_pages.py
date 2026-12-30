@@ -1,6 +1,10 @@
 """Trang Danh sách đơn pha chế và Thuốc pha chế: xem các đơn app đã đọc từ file eHospital.
 
 Dữ liệu ở data/don-pha-che.sqlite3 (orders/store.py), luồng nền orders/ingest.py nạp file mới mỗi phút.
+
+Mỗi trang nạp theo hai bước (cho mượt): load() đọc kho đơn và dựng các hàng ở luồng nền (ui/loader.py), rồi apply() chỉ
+đưa phần thay đổi lên bảng (ui/tree_sync.py). Mở lại trang thì thấy ngay bảng lần trước, có dữ liệu mới thì bảng tự
+cập nhật mà không nháy, không mất chỗ đang xem.
 """
 
 from __future__ import annotations
@@ -8,6 +12,7 @@ from __future__ import annotations
 import logging
 import time
 import tkinter as tk
+from dataclasses import dataclass, field
 from datetime import datetime
 from tkinter import ttk
 from typing import TYPE_CHECKING
@@ -19,7 +24,8 @@ from .badges import BadgePainter
 from .badge_column import BadgeColumn
 from .theme import ROW_HEIGHT
 from .pages import Page
-from .widgets import Card, CardLabel, Chip
+from .tree_sync import Row, TreeSync
+from .widgets import Card, CardLabel, Chip, put
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -129,6 +135,10 @@ class FilterBar(ttk.Frame):
         except ValueError:
             return ""
 
+    @property
+    def follows_latest(self) -> bool:
+        return self._follow_latest and not self._pending
+
     def values(self) -> tuple[str | None, str | None, str]:
         day = self._day_map.get(self.day.get())
         if day is None and self.day.get() != view.ALL_DAYS:
@@ -175,12 +185,17 @@ class DetailPane(tk.Frame):
             tree.tag_configure("warn", background=theme.ROW_WARN, foreground=theme.TONES["warn"][0])
             tree.tag_configure("alt", background=theme.ROW_ALT)
             self.tables.append(tree)
+        self._syncs = [TreeSync(t) for t in self.tables]
+        self._columns: list[tuple | None] = [None] * len(self.tables)  # cột đang đặt của từng bảng
 
     def set_strip(self, items: list[tuple[str, str, str]]) -> None:
-        """Các ô xếp theo hàng ngang; hết chỗ thì sang hàng kế (mỗi ô vẫn trên một dòng)."""
-        for w in self.strip.winfo_children():
-            w.destroy()
-        self._chips = [Chip(self.strip, self.fonts, label, value, tone) for label, value, tone in items]
+        """Các ô xếp theo hàng ngang; hết chỗ thì sang hàng kế (mỗi ô vẫn trên một dòng). Ô có sẵn thì dùng lại."""
+        while len(self._chips) > len(items):
+            self._chips.pop().destroy()
+        for i, (label, value, tone) in enumerate(items):
+            if i == len(self._chips):
+                self._chips.append(Chip(self.strip, self.fonts, "", ""))
+            self._chips[i].set(label, value, tone)
         self._layout_strip()
 
     def _on_strip_resize(self, event: tk.Event) -> None:
@@ -192,43 +207,52 @@ class DetailPane(tk.Frame):
         chips = self._chips
         if not chips:
             return
-        # Ô mới tạo chưa được tính kích thước thì reqwidth sai và các ô đè lên nhau: tính xong rồi mới xếp.
-        for chip in chips:
-            chip.update_idletasks()
         width = max(self.strip.winfo_width(), self.winfo_width() - 24, 400)
         x = row = 0
         for chip in chips:
-            w = chip.winfo_reqwidth() + 6
+            w = chip.needed_width() + 6
             if x and x + w > width:
                 row += 1
                 x = 0
-            chip.grid(row=row, column=0, sticky="w", padx=(x, 0), pady=(0 if row == 0 else 4, 0))
+            place = (row, x)
+            if getattr(chip, "strip_place", None) != place:
+                chip.strip_place = place
+                chip.grid(row=row, column=0, sticky="w", padx=(x, 0), pady=(0 if row == 0 else 4, 0))
             x += w
 
     def set_table(self, columns: list[str], rows: list, warn: list[bool] | None = None, index: int = 0,
                   numeric: tuple[int, ...] = ()) -> None:
         tree = self.tables[index]
-        tree.delete(*tree.get_children())
-        ids = [f"c{i}" for i in range(len(columns))]
-        tree.configure(columns=ids, displaycolumns=ids)
-        for i, (cid, name) in enumerate(zip(ids, columns)):
+        spec = []
+        for i, name in enumerate(columns):
             width = max([_text_width(name)] + [_text_width(str(r[i])) for r in rows[:200]])
-            anchor = "e" if i in numeric else "w"
-            tree.heading(cid, text=name, anchor=anchor)
-            tree.column(cid, width=min(width, 360), minwidth=40, stretch=False, anchor=anchor)
-        for n, r in enumerate(rows):
-            tags = ("warn",) if warn and warn[n] else (("alt",) if n % 2 else ())
-            tree.insert("", "end", values=list(r), tags=tags)
+            spec.append((name, min(width, 360), "e" if i in numeric else "w"))
+        if self._columns[index] != tuple(spec):
+            self._syncs[index].clear()
+            ids = [f"c{i}" for i in range(len(columns))]
+            tree.configure(columns=ids, displaycolumns=ids)
+            for cid, (name, width, anchor) in zip(ids, spec):
+                tree.heading(cid, text=name, anchor=anchor)
+                tree.column(cid, width=width, minwidth=40, stretch=False, anchor=anchor)
+            self._columns[index] = tuple(spec)
+        self._syncs[index].update(
+            (Row(f"r{n}", tuple(r), ("warn",) if warn and warn[n] else (("alt",) if n % 2 else ()))
+             for n, r in enumerate(rows)),
+            keep_view=False,
+        )
 
     def show_message(self, text: str) -> None:
         self.set_strip([])
         self.note.configure(text=text)
-        for tree in self.tables:
-            tree.delete(*tree.get_children())
+        for sync in self._syncs:
+            sync.clear()
 
 
 class _StorePage(Page):
-    """Phần chung: nút đọc file mới, dòng trạng thái, theo dõi revision của kho."""
+    """Phần chung: nút đọc file mới, dòng trạng thái, theo dõi revision của kho, nạp dữ liệu ở luồng nền.
+
+    Lớp con làm ba việc: params() đọc các ô lọc (luồng màn hình), load(params) đọc kho đơn và dựng các hàng (luồng nền,
+    không được đụng tới tkinter), apply(model) đưa lên màn hình."""
 
     def __init__(self, master: tk.Misc, app: "MainWindow"):
         super().__init__(master, app)
@@ -236,8 +260,10 @@ class _StorePage(Page):
         self.updated.pack(side="right")
         self.btn_scan = ttk.Button(self.head_right, text="Đọc file mới", command=self._scan_now)
         self.btn_scan.pack(side="right", padx=12)
-        self._revision = -1
-        self._dirty = True
+        self._dirty = True  # người dùng vừa đổi bộ lọc hoặc bấm nút: nạp ngay, không đợi hết 2 giây cuộn bảng
+        self._shown_key: tuple | None = None  # (bản dữ liệu, bộ lọc) đang hiện trên màn hình
+        self._loading_key: tuple | None = None  # đang nạp ở luồng nền
+        self._failed_key: tuple | None = None  # lần nạp lỗi gần nhất, không nạp lại liên tục
         self._busy_until = 0.0  # đang cuộn/bấm trên bảng thì để dữ liệu mới vẽ sau, khỏi giật
 
     @property
@@ -259,20 +285,66 @@ class _StorePage(Page):
             text += " (có lỗi, xem trang Kỹ thuật)"
         return text
 
+    # ---------------------------------------------------------------- nạp dữ liệu
+    def data_key(self) -> tuple:
+        """Đổi khi dữ liệu trang này dùng có thay đổi."""
+        return (self.store.revision,)
+
+    def params(self) -> tuple:  # pragma: no cover - lớp con làm
+        raise NotImplementedError
+
+    def load(self, params: tuple):  # pragma: no cover - lớp con làm
+        raise NotImplementedError
+
+    def apply(self, model, params_changed: bool) -> None:  # pragma: no cover - lớp con làm
+        raise NotImplementedError
+
+    @property
+    def is_current(self) -> bool:
+        """Màn hình đang hiện đúng dữ liệu mới nhất."""
+        return self.store is None or (
+            not self._dirty and self._loading_key is None and self._shown_key == (self.data_key(), self.params())
+        )
+
+    @property
+    def load_failed(self) -> bool:
+        return self._failed_key is not None
+
     def refresh(self) -> None:
         if self.store is None:
-            self.updated.configure(text="Không mở được kho đơn (data\\don-pha-che.sqlite3), xem trang Kỹ thuật")
+            put(self.updated, text="Không mở được kho đơn (data\\don-pha-che.sqlite3), xem trang Kỹ thuật")
             return
-        self.updated.configure(text=self._status_text())
+        self._request_load()
+        put(self.updated, text=self._status_text())
+
+    def _request_load(self) -> None:
+        key = (self.data_key(), self.params())
+        if not self._dirty and key in (self._shown_key, self._failed_key):
+            return
+        if self._loading_key is not None and (self._loading_key[1] == key[1] and not self._dirty):
+            return  # đang nạp với đúng bộ lọc này; xong mà dữ liệu lại mới hơn thì nạp tiếp
         if not self._dirty and time.monotonic() < self._busy_until:
             return
-        if self.store.revision != self._revision or self._dirty:
-            self._revision = self.store.revision
-            self._dirty = False
+        self._dirty = False
+        self._loading_key = key
+        self.app.loader.submit(self.nav_key, lambda: self.load(key[1]), lambda model, exc: self._loaded(key, model, exc))
+
+    def _loaded(self, key: tuple, model, exc: Exception | None) -> None:
+        if self._loading_key == key:
+            self._loading_key = None
+        if exc is not None:
+            self._failed_key = key
+        elif key[1] == self.params():  # bộ lọc vừa đổi trong lúc nạp thì bỏ, đã có lượt nạp khác
+            self._failed_key = None
+            changed = self._shown_key is None or self._shown_key[1] != key[1]
             try:
-                self.reload()
+                self.apply(model, changed)
             except Exception:  # noqa: BLE001 - lỗi hiển thị không làm treo app
                 log.exception("Lỗi vẽ trang %s", self.title)
+                self._failed_key = key
+            else:
+                self._shown_key = (key[0], self.params())
+        put(self.updated, text=self._status_text())
 
     def mark_dirty(self) -> None:
         self._dirty = True
@@ -282,11 +354,31 @@ class _StorePage(Page):
         """Người dùng đang cuộn/bấm trên bảng: dữ liệu mới (lượt đọc file, lượt gửi) đợi 2 giây mới vẽ lại."""
         self._busy_until = time.monotonic() + BUSY_SECONDS
 
-    def reload(self) -> None:  # pragma: no cover - lớp con làm
-        raise NotImplementedError
-
 
 # ====================================================================== Danh sách đơn pha chế
+
+
+def _filter_params(filters: FilterBar) -> tuple:
+    """(theo ngày mới nhất, ngày, khoa, chữ tìm). Theo ngày mới nhất thì ngày do load() tự chọn."""
+    day, khoa, query = filters.values()
+    follow = filters.follows_latest
+    return follow, None if follow else day, khoa, query
+
+
+@dataclass
+class OrdersModel:
+    """Kết quả một lượt nạp trang Danh sách đơn (dựng ở luồng nền)."""
+
+    days: list[tuple[str, int]]
+    khoa: list[str]
+    orders: list[OrderSummary]
+    lines: dict[str, list]
+    cut: bool
+    stats: dict[str, int]
+    web_text: str = ""
+    rows: list[Row] = field(default_factory=list)
+    badges: dict[str, tuple] = field(default_factory=dict)
+    line_by_iid: dict[str, object] = field(default_factory=dict)
 
 
 class OrdersPage(_StorePage):
@@ -375,7 +467,10 @@ class OrdersPage(_StorePage):
         xs.pack(side="bottom", fill="x")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_detail())
+        self.sync = TreeSync(self.tree)
         self._row_images: dict[str, object] = {}
+        self._widest = 0
+        self._web_text = ""  # lần tra app web gần nhất (đọc cùng lượt nạp, khỏi hỏi kho đơn mỗi giây)
         self.status_col = BadgeColumn(self.tree, "trang_thai", self._row_images.get)
         self.status_col.on_scroll = self.touch
         for w, seq in ((self.tree, "<KeyPress>"), (self.tree, "<ButtonPress-1>"), (ys, "<ButtonPress-1>"),
@@ -393,15 +488,8 @@ class OrdersPage(_StorePage):
 
     def _status_text(self) -> str:
         text = super()._status_text()
-        store = self.store
-        if store is None:
-            return text
-        try:
-            web = view.web_status_text(store.get_meta("web_checked_at"), store.get_meta("web_worker"),
-                                       store.get_meta("web_error"))
-        except Exception:  # noqa: BLE001
-            return text
-        return f"{text}   ·   {web}" if text else web
+        web = self._web_text
+        return f"{text}   ·   {web}" if text and web else text or web
 
     def _on_tree_resize(self, event) -> None:
         if abs(event.width - getattr(self, "_tree_w", 0)) > 8:
@@ -420,85 +508,109 @@ class OrdersPage(_StorePage):
         self.status_col.schedule()
 
     def _toggle_expand(self) -> None:
-        for iid in self.tree.get_children():
-            self.tree.item(iid, open=self.expand.get())
+        self.sync.open_all(self.expand.get())
         self.status_col.schedule()
 
-    def reload(self) -> None:
+    def params(self) -> tuple:
+        return (*_filter_params(self.filters), self.only_issues.get(), self.only_missing.get())
+
+    def load(self, params: tuple) -> "OrdersModel":
         store = self.store
-        self.filters.set_options(store.days(), store.khoa_names())
-        day, khoa, query = self.filters.values()
+        follow, day, khoa, query, only_issues, only_missing = params
+        days = store.days()
+        if follow and days:
+            day = days[0][0]
         orders = store.orders(day, khoa, query or None, limit=MAX_ORDERS + 1)
-        if self.only_issues.get():
+        if only_issues:
             orders = [o for o in orders if o.issue_lines or o.qty_lines]
-        if self.only_missing.get():
+        if only_missing:
             orders = [o for o in orders if o.web_found is False]
         cut = len(orders) > MAX_ORDERS
         orders = orders[:MAX_ORDERS]
         lines = store.lines_for(o.order_key for o in orders)
-
-        selected = self.tree.selection()
-        keep = selected[0] if selected else ""
-        yview = self.tree.yview()[0]
-        self.tree.delete(*self.tree.get_children())
-        self._orders = {o.order_key: o for o in orders}
-        self._lines = lines
-        self._line_by_iid.clear()
-        self._row_images.clear()
-        open_rows = self.expand.get()
-        widest = 0
+        model = OrdersModel(days, store.khoa_names(), orders, lines, cut, store.stats())
+        model.web_text = view.web_status_text(store.get_meta("web_checked_at"), store.get_meta("web_worker"),
+                                              store.get_meta("web_error"))
+        as_images = self.badges.available  # vẽ được nhãn màu thì cột Trạng thái để trống, không thì ghi chữ
         for o in orders:
             iid = f"o:{o.order_key}"
-            badges = view.order_badges(o)
-            img = self.badges.image(badges)
-            widest = max(widest, img.width() if img else 0)
-            if img:
-                self._row_images[iid] = img
-            self.tree.insert(
-                "", "end", iid=iid, text="", open=open_rows,
-                values=(o.ma_don or "(không có mã đơn)", o.ten_bn, o.ma_bn, o.khoa, view.order_time(o), "",
-                        "" if img else view.badges_text(badges)),
-                tags=("order_issue",) if (o.issue_lines or o.qty_lines) else ("order",),
-            )
+            badges = tuple(view.order_badges(o))
+            model.badges[iid] = badges
+            model.rows.append(Row(
+                iid,
+                (o.ma_don or "(không có mã đơn)", o.ten_bn, o.ma_bn, o.khoa, view.order_time(o), "",
+                 "" if as_images else view.badges_text(badges)),
+                ("order_issue",) if (o.issue_lines or o.qty_lines) else ("order",),
+            ))
             for n, line in enumerate(lines.get(o.order_key, [])):
                 liid = f"l:{line.id}"
-                self._line_by_iid[liid] = line
+                model.line_by_iid[liid] = line
                 c = view.line_cells(line)
-                tags = ["issue"] if line.issues else ["line"]
+                tags = ("issue",) if line.issues else ("line",)
                 if n % 2:
-                    tags.append("line_alt")
-                lbadges = view.line_badges(line, o)
-                limg = self.badges.image(lbadges)
-                widest = max(widest, limg.width() if limg else 0)
-                if limg:
-                    self._row_images[liid] = limg
-                self.tree.insert(
-                    iid, "end", iid=liid, text="",
-                    values=(view.line_source(line), c["ten"], c["sl"], c["hc"], c["lo"], c["ma_duoc"],
-                            "" if limg else view.badges_text(lbadges)),
-                    tags=tags,
-                )
-        if widest:
+                    tags += ("line_alt",)
+                lbadges = tuple(view.line_badges(line, o))
+                if lbadges:
+                    model.badges[liid] = lbadges
+                model.rows.append(Row(
+                    liid,
+                    (view.line_source(line), c["ten"], c["sl"], c["hc"], c["lo"], c["ma_duoc"],
+                     "" if as_images else view.badges_text(lbadges)),
+                    tags, iid,
+                ))
+        return model
+
+    def apply(self, model: "OrdersModel", params_changed: bool) -> None:
+        self.filters.set_options(model.days, model.khoa)
+        self._web_text = model.web_text
+        selected = self.tree.selection()
+        keep = selected[0] if selected else ""
+        before = self._detail_data(keep)
+        images: dict[str, object] = {}
+        widest = 0
+        for iid, badges in model.badges.items():
+            img = self.badges.image(badges)
+            if img is not None:
+                images[iid] = img
+                widest = max(widest, img.width())
+        self._row_images.clear()
+        self._row_images.update(images)
+        self._orders = {o.order_key: o for o in model.orders}
+        self._lines = model.lines
+        self._line_by_iid = model.line_by_iid
+        self.sync.update(model.rows, open_rows=self.expand.get(), keep_view=not params_changed)
+        if widest and widest != self._widest:
             # cột Trạng thái đủ rộng cho nhãn dài nhất
+            self._widest = widest
             self.tree.column("trang_thai", width=max(120, widest + 14))
             self._fit_columns()
-        n_lines = sum(len(v) for v in lines.values())
-        stats = store.stats()
-        text = f"{len(orders)} đơn, {n_lines} dòng thuốc"
-        if cut:
+        n_lines = len(model.line_by_iid)
+        stats = model.stats
+        text = f"{len(model.orders)} đơn, {n_lines} dòng thuốc"
+        if model.cut:
             text += f" (chỉ hiện {MAX_ORDERS} đơn đầu, lọc theo ngày để xem hết)"
         text += f"   ·   cả kho: {stats['orders']} đơn từ {stats['files']} file"
-        self.count.configure(text=text)
+        put(self.count, text=text)
         self.status_col.schedule()
         if keep and self.tree.exists(keep):
-            self.tree.selection_set(keep)
-            self.tree.see(keep)
+            if params_changed:
+                self.tree.see(keep)
+            if self._detail_data(keep) != before:
+                self._show_detail()
         else:
-            self.tree.yview_moveto(yview)
-            if not orders:
+            if params_changed:
+                self.tree.yview_moveto(0)
+            if not model.orders:
                 empty = ("Chưa có đơn nào. App đọc file Yêu cầu pha / Đã pha trong thư mục exports mỗi phút."
                          if not stats["lines"] else "Không có đơn nào khớp bộ lọc.")
                 self.detail.show_message(empty)
+
+    def _detail_data(self, iid: str):
+        """Dữ liệu khung chi tiết đang dùng cho hàng này, để biết có cần vẽ lại khung không."""
+        if iid.startswith("o:"):
+            return self._orders.get(iid[2:]), self._lines.get(iid[2:])
+        line = self._line_by_iid.get(iid)
+        return line, self._orders.get(line.order_key) if line is not None else None
 
     def _show_detail(self) -> None:
         sel = self.tree.selection()
@@ -570,6 +682,7 @@ class DrugsPage(_StorePage):
         panes.add(table, weight=3)
         self.detail = DetailPane(panes, self.fonts, tables=2, titles=("Số lô (file Đã pha)", "Theo khoa"))
         panes.add(self.detail, weight=2)
+        self.sync = TreeSync(self.tree)
         self._drugs: dict[str, DrugSummary] = {}
         self._sort_col = "ten"
         self._sort_desc = False
@@ -581,28 +694,41 @@ class DrugsPage(_StorePage):
         self._sort_col = col
         self.mark_dirty()
 
-    def _sort_key(self, d: DrugSummary):
+    @staticmethod
+    def _sort_key(d: DrugSummary, col: str):
         return {
             "ma": d.ma_thuoc, "ten": d.ten_thuoc.casefold(), "hc": d.hoat_chat.casefold(), "dv": d.don_vi,
             "don": d.orders, "yc": d.yc_total, "dp": d.dp_total, "lo": d.lots, "cuoi": d.last_day,
-        }[self._sort_col]
+        }[col]
 
-    def reload(self) -> None:
+    def params(self) -> tuple:
+        return (*_filter_params(self.filters), self._sort_col, self._sort_desc)
+
+    def load(self, params: tuple) -> dict:
         store = self.store
-        self.filters.set_options(store.days(), store.khoa_names())
-        day, khoa, query = self.filters.values()
-        drugs = sorted(store.drugs(day, khoa, query or None), key=self._sort_key, reverse=self._sort_desc)
+        follow, day, khoa, query, sort_col, sort_desc = params
+        days = store.days()
+        if follow and days:
+            day = days[0][0]
+        drugs = sorted(store.drugs(day, khoa, query or None), key=lambda d: self._sort_key(d, sort_col), reverse=sort_desc)
+        rows = [Row(d.key, view.drug_row(d), ("alt",) if n % 2 else ()) for n, d in enumerate(drugs)]
+        return {"days": days, "khoa": store.khoa_names(), "drugs": drugs, "rows": rows, "lines": store.stats()["lines"]}
+
+    def apply(self, model: dict, params_changed: bool) -> None:
+        self.filters.set_options(model["days"], model["khoa"])
         selected = self.tree.selection()
         keep = selected[0] if selected else ""
-        self.tree.delete(*self.tree.get_children())
-        self._drugs = {d.key: d for d in drugs}
-        for n, d in enumerate(drugs):
-            self.tree.insert("", "end", iid=d.key, values=view.drug_row(d), tags=("alt",) if n % 2 else ())
-        self.count.configure(text=f"{len(drugs)} thuốc (gom theo mã dược)")
+        before = self._drugs.get(keep)
+        self._drugs = {d.key: d for d in model["drugs"]}
+        self.sync.update(model["rows"], keep_view=not params_changed)
+        put(self.count, text=f"{len(model['drugs'])} thuốc (gom theo mã dược)")
         if keep and self.tree.exists(keep):
-            self.tree.selection_set(keep)
-        elif not drugs:
-            self.detail.show_message("Chưa có thuốc nào." if not store.stats()["lines"] else "Không có thuốc nào khớp bộ lọc.")
+            if params_changed:
+                self.tree.see(keep)
+            if params_changed or self._drugs.get(keep) != before:
+                self._show_detail()
+        elif not model["drugs"]:
+            self.detail.show_message("Chưa có thuốc nào." if not model["lines"] else "Không có thuốc nào khớp bộ lọc.")
 
     def _show_detail(self) -> None:
         sel = self.tree.selection()
