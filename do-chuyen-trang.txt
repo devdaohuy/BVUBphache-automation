@@ -1,0 +1,48 @@
+Đơn mỗi ngày 100, kho {'lines': 5080, 'orders': 1000, 'files': 20}, cửa sổ 1024x700, giao diện Sun Valley (sv-ttk). Đơn vị ms.
+
+### lần đầu
+
+| Trang | hiện main | hiện nhánh này | xong main | xong nhánh này | nghẽn main | nghẽn nhánh này |
+|---|---|---|---|---|---|---|
+| orders | 547 | 96 | 547 | 96 | 547 | 96 |
+| drugs | 506 | 76 | 506 | 76 | 506 | 76 |
+| labels | 981 | 84 | 981 | 84 | 981 | 84 |
+| log | 247 | 43 | 247 | 43 | 247 | 43 |
+| settings | 660 | 86 | 660 | 86 | 660 | 86 |
+| dev | 372 | 40 | 372 | 41 | 372 | 40 |
+
+### mở lại
+
+| Trang | hiện main | hiện nhánh này | xong main | xong nhánh này | nghẽn main | nghẽn nhánh này |
+|---|---|---|---|---|---|---|
+| overview | 309 | 55 | 309 | 55 | 309 | 55 |
+| orders | 379 | 95 | 379 | 95 | 379 | 95 |
+| drugs | 389 | 72 | 389 | 72 | 389 | 72 |
+| labels | 376 | 78 | 376 | 79 | 376 | 78 |
+| log | 252 | 37 | 252 | 37 | 252 | 37 |
+| settings | 727 | 86 | 727 | 86 | 727 | 86 |
+| dev | 372 | 40 | 372 | 40 | 372 | 40 |
+
+### có mới
+
+| Trang | hiện main | hiện nhánh này | xong main | xong nhánh này | nghẽn main | nghẽn nhánh này |
+|---|---|---|---|---|---|---|
+| overview | 307 | 56 | 307 | 56 | 307 | 56 |
+| orders | 433 | 100 | 433 | 100 | 433 | 100 |
+| drugs | 439 | 75 | 439 | 75 | 439 | 75 |
+| labels | 938 | 83 | 938 | 83 | 938 | 83 |
+| log | 255 | 37 | 255 | 37 | 255 | 37 |
+| settings | 740 | 86 | 740 | 86 | 740 | 86 |
+| dev | 372 | 41 | 372 | 41 | 372 | 41 |
+
+### máy bận
+
+| Trang | hiện main | hiện nhánh này | xong main | xong nhánh này | nghẽn main | nghẽn nhánh này |
+|---|---|---|---|---|---|---|
+| overview | 410 | 69 | 410 | 69 | 410 | 69 |
+| orders | 1051 | 176 | 1051 | 504 | 1051 | 176 |
+| drugs | 501 | 106 | 501 | 107 | 501 | 106 |
+| labels | 1532 | 145 | 1532 | 368 | 1532 | 145 |
+| log | 286 | 39 | 287 | 39 | 286 | 39 |
+| settings | 723 | 105 | 724 | 105 | 723 | 105 |
+| dev | 451 | 47 | 453 | 48 | 451 | 47 |
